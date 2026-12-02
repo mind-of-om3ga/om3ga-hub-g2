@@ -36,6 +36,7 @@ export type GlobalEvent =
   | { kind: 'session_created'; sessionId: string; title: string; projectName: string; ts: number }
   | { kind: 'session_updated'; sessionId: string; title: string; lastActiveAt: number; busy?: boolean; ts: number }
   | { kind: 'session_deleted'; sessionId: string; ts: number }
+  | { kind: 'incoming_call'; call: { id: string; caller: string; address?: string; status: string; ts: number; isContact?: boolean } }
 
 export type SseEvent =
   | { kind: 'transcript'; sessionId: string; event: TranscriptEvent }

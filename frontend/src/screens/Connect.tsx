@@ -101,6 +101,20 @@ export function Connect() {
       if (savedUrl && savedTok) {
         store.setCredentials(savedUrl, savedTok)
         await checkAndBoot(savedUrl, savedTok)
+      } else if (import.meta.env.DEV) {
+        try {
+          const r = await fetch('/__sim_local_auth')
+          const j = (await r.json()) as { backendUrl?: string; token?: string }
+          if (j?.backendUrl && j?.token) {
+            setUrlInput(j.backendUrl)
+            setTokenInput(j.token)
+            await Promise.all([safeSet(LS_URL, j.backendUrl), safeSet(LS_TOK, j.token)])
+            store.setCredentials(j.backendUrl, j.token)
+            await checkAndBoot(j.backendUrl, j.token)
+            return
+          }
+        } catch {}
+        setShowSetup(true)
       } else {
         setShowSetup(true)
       }

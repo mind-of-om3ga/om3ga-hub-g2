@@ -68,6 +68,7 @@ export interface AppActions {
   cancelPendingAction(): void
 
   confirmTranscript(): void
+  retryTranscript(): void
   cancelTranscript(): void
 
   answerQuestion(answer: string): void

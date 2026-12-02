@@ -113,6 +113,44 @@ function isSameEvent(a: TranscriptEvent, b: TranscriptEvent): boolean {
 // Max number of session transcripts to cache for quick-switch.
 const CACHE_MAX = 5
 
+const PINNED_ORDER: Record<string, number> = {
+  fbo: 0,
+  fbs: 1,
+  main: 2,
+  cc2: 3,
+  cc3: 4,
+  cc4: 5,
+}
+
+function sessionPinRank(s: SessionSummary): number {
+  const norm = (s.title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\bcc[\s_-]*([234])\b/g, 'cc$1')
+  if (norm in PINNED_ORDER) return PINNED_ORDER[norm]!
+  const tokens = norm.split(/[^a-z0-9]+/).filter(Boolean)
+  if (tokens.length > 0 && tokens[0]! in PINNED_ORDER) {
+    return PINNED_ORDER[tokens[0]!]!
+  }
+  for (const key of ['fbo', 'fbs', 'cc2', 'cc3', 'cc4', 'main']) {
+    if (tokens.includes(key)) return PINNED_ORDER[key]!
+  }
+  return 100
+}
+
+function sortPinnedSessions(list: SessionSummary[]): SessionSummary[] {
+  return [...list].sort((a, b) => {
+    const ra = sessionPinRank(a)
+    const rb = sessionPinRank(b)
+    if (ra !== rb) return ra - rb
+    const ta = (a.title || '').trim().toLowerCase()
+    const tb = (b.title || '').trim().toLowerCase()
+    const cmp = ta.localeCompare(tb, undefined, { numeric: true })
+    if (cmp !== 0) return cmp
+    return a.id.localeCompare(b.id)
+  })
+}
+
 export const store = {
   getState(): AppState {
     return state
@@ -150,11 +188,15 @@ export const store = {
   },
 
   setSessions(sessions: SessionSummary[]): void {
-    set({ sessions })
+    set({ sessions: sortPinnedSessions(sessions) })
   },
   upsertSession(s: SessionSummary): void {
-    const rest = state.sessions.filter((x) => x.id !== s.id)
-    set({ sessions: [s, ...rest] })
+    const idx = state.sessions.findIndex((x) => x.id === s.id)
+    const next =
+      idx >= 0
+        ? state.sessions.map((x, i) => (i === idx ? s : x))
+        : [...state.sessions, s]
+    set({ sessions: sortPinnedSessions(next) })
   },
   deleteSession(id: string): void {
     set({ sessions: state.sessions.filter((s) => s.id !== id) })
@@ -177,7 +219,7 @@ export const store = {
     }
     set({
       activeSessionId: id,
-      activeTranscript: transcript,
+      activeTranscript: transcript.slice(-50),
       mode: 'main',
       sessionScrollOffset: 0,
       transcriptCache: cache,
@@ -195,7 +237,7 @@ export const store = {
     if (sessionId !== state.activeSessionId) return
     const last = state.activeTranscript[state.activeTranscript.length - 1]
     if (last && isSameEvent(last, ev)) return
-    const newTranscript = [...state.activeTranscript, ev]
+    const newTranscript = [...state.activeTranscript, ev].slice(-50)
     // Auto-scroll: if user is at the bottom (offset 0), stay there.
     // If user manually scrolled up (offset > 0), preserve their position.
     const update: Partial<AppState> = {
@@ -232,7 +274,7 @@ export const store = {
   setSessionScrollOffset(n: number): void {
     // Clamp to [0, transcript length] so the "▲ N newer" indicator
     // never grows past the actual number of scrollable lines.
-    const maxOffset = Math.max(0, state.activeTranscript.length)
+    const maxOffset = Math.max(0, state.activeTranscript.length * 100)
     set({ sessionScrollOffset: Math.max(0, Math.min(n, maxOffset)), lastActivityAt: Date.now() })
   },
 

@@ -5,6 +5,12 @@ import type {
   SseEvent,
 } from './types'
 import { store } from './store'
+import {
+  getConnMode,
+  shouldUsePhoneAi,
+  markPcReachable,
+  transcribeOffline,
+} from './offlineEngine'
 
 export class NotConfiguredError extends Error {
   constructor() {
@@ -145,15 +151,227 @@ export async function deleteSession(id: string): Promise<void> {
   if (!res.ok) throw new Error(`deleteSession: ${res.status}`)
 }
 
-export async function transcribeAudio(pcm: Uint8Array): Promise<string> {
-  const res = await authFetch('/api/transcribe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'audio/pcm' },
-    body: pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength) as ArrayBuffer,
-  })
-  if (!res.ok) throw new Error(`transcribe: ${res.status}`)
-  const body = await res.json() as { text: string }
-  return body.text
+export async function transcribeAudio(
+  pcm: Uint8Array,
+  lang: 'en' | 'es' | 'ru' | 'zh' = 'en'
+): Promise<string> {
+  const mode = getConnMode()
+  if (shouldUsePhoneAi()) {
+    return transcribeOffline(pcm, lang)
+  }
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 12000)
+  try {
+    const buf = pcm.buffer.slice(
+      pcm.byteOffset,
+      pcm.byteOffset + pcm.byteLength
+    ) as ArrayBuffer
+    const res = await authFetch(
+      `/api/transcribe?lang=${encodeURIComponent(lang)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/pcm' },
+        body: buf,
+        signal: ctl.signal,
+      }
+    )
+    if (!res.ok) throw new Error(`transcribe: ${res.status}`)
+    const body = (await res.json()) as { text: string }
+    markPcReachable(true)
+    return body.text
+  } catch (err) {
+    markPcReachable(false)
+    if (mode === 'pc') throw err
+    console.warn('[transcribe] PC unreachable, using Phone Whisper:', err)
+    return transcribeOffline(pcm, lang)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+let lastClearVoiceEngine: 'pc' | 'local' = 'pc'
+
+export function getLastClearVoiceEngine(): 'pc' | 'local' {
+  return lastClearVoiceEngine
+}
+
+async function transcribeOfflineBounded(pcm: Uint8Array, timeoutMs = 6000): Promise<string> {
+  try {
+    const res = await Promise.race([
+      transcribeOffline(pcm, 'en'),
+      new Promise<string>((r) => setTimeout(() => r(''), timeoutMs)),
+    ])
+    return (res ?? '').trim()
+  } catch {
+    return ''
+  }
+}
+
+export async function transcribeWakeAudio(pcm: Uint8Array): Promise<string> {
+  if (shouldUsePhoneAi()) {
+    try {
+      return await transcribeOfflineBounded(pcm, 6000)
+    } catch {
+      return ''
+    }
+  }
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 4500)
+  try {
+    const buf = pcm.buffer.slice(
+      pcm.byteOffset,
+      pcm.byteOffset + pcm.byteLength
+    ) as ArrayBuffer
+    const res = await authFetch('/api/transcribe?lang=en&fast=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/pcm' },
+      body: buf,
+      signal: ctl.signal,
+    })
+    if (!res.ok) throw new Error(`wake transcribe: ${res.status}`)
+    const body = (await res.json()) as { text?: string }
+    markPcReachable(true)
+    return (body.text ?? '').trim()
+  } catch {
+    markPcReachable(false)
+    try {
+      return await transcribeOfflineBounded(pcm, 6000)
+    } catch {
+      return ''
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface ClearVoiceTranscribeResult {
+  text: string
+  speakerSim: number | null
+  voiceprintSamples: number
+}
+
+export async function transcribeClearVoiceAudio(
+  pcm: Uint8Array
+): Promise<ClearVoiceTranscribeResult> {
+  if (shouldUsePhoneAi()) {
+    lastClearVoiceEngine = 'local'
+    try {
+      const text = await transcribeOfflineBounded(pcm, 6000)
+      return { text, speakerSim: null, voiceprintSamples: 0 }
+    } catch {
+      return { text: '', speakerSim: null, voiceprintSamples: 0 }
+    }
+  }
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 6500)
+  try {
+    const buf = pcm.buffer.slice(
+      pcm.byteOffset,
+      pcm.byteOffset + pcm.byteLength
+    ) as ArrayBuffer
+    const res = await authFetch('/api/transcribe?lang=en&fast=1&mode=captions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/pcm' },
+      body: buf,
+      signal: ctl.signal,
+    })
+    if (!res.ok) throw new Error(`cv transcribe: ${res.status}`)
+    const body = (await res.json()) as {
+      text?: string
+      speakerSim?: number | null
+      voiceprintSamples?: number
+    }
+    markPcReachable(true)
+    lastClearVoiceEngine = 'pc'
+    return {
+      text: (body.text ?? '').trim(),
+      speakerSim: typeof body.speakerSim === 'number' ? body.speakerSim : null,
+      voiceprintSamples: typeof body.voiceprintSamples === 'number' ? body.voiceprintSamples : 0,
+    }
+  } catch {
+    markPcReachable(false)
+    lastClearVoiceEngine = 'local'
+    try {
+      const text = await transcribeOfflineBounded(pcm, 6000)
+      return { text, speakerSim: null, voiceprintSamples: 0 }
+    } catch {
+      return { text: '', speakerSim: null, voiceprintSamples: 0 }
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function fetchVoiceprintStatus(): Promise<{
+  ok: boolean
+  modelLoaded: boolean
+  samples: number
+}> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 4500)
+  try {
+    const res = await authFetch('/api/voiceprint/status', { signal: ctl.signal })
+    if (!res.ok) throw new Error(`voiceprint status: ${res.status}`)
+    const body = (await res.json()) as { ok?: boolean; modelLoaded?: boolean; samples?: number }
+    return {
+      ok: Boolean(body.ok),
+      modelLoaded: Boolean(body.modelLoaded),
+      samples: typeof body.samples === 'number' ? body.samples : 0,
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function enrollVoiceprintAudio(
+  pcm: Uint8Array,
+  reset = false
+): Promise<{ ok: boolean; samples: number; durationSec: number; transcript: string }> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 18000)
+  try {
+    const buf = pcm.buffer.slice(
+      pcm.byteOffset,
+      pcm.byteOffset + pcm.byteLength
+    ) as ArrayBuffer
+    const res = await authFetch(`/api/voiceprint/enroll?reset=${reset ? '1' : '0'}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/pcm' },
+      body: buf,
+      signal: ctl.signal,
+    })
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      samples?: number
+      durationSec?: number
+      transcript?: string
+      error?: string
+    }
+    if (!res.ok) {
+      throw new Error(body.error || `enroll failed (${res.status})`)
+    }
+    return {
+      ok: Boolean(body.ok),
+      samples: typeof body.samples === 'number' ? body.samples : 0,
+      durationSec: typeof body.durationSec === 'number' ? body.durationSec : 0,
+      transcript: String(body.transcript ?? '').trim(),
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function clearVoiceprintProfile(): Promise<{ ok: boolean; samples: number }> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 4500)
+  try {
+    const res = await authFetch('/api/voiceprint', { method: 'DELETE', signal: ctl.signal })
+    if (!res.ok) throw new Error(`voiceprint clear: ${res.status}`)
+    const body = (await res.json()) as { ok?: boolean; samples?: number }
+    return { ok: Boolean(body.ok), samples: typeof body.samples === 'number' ? body.samples : 0 }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // Server-Sent Events — single reconnecting connection per channel.
@@ -213,9 +431,11 @@ export async function bootstrap(): Promise<void> {
     const [cfg, sessions] = await Promise.all([getConfig(), listSessions()])
     store.setBackendConfig(cfg)
     store.setSessions(sessions)
+    markPcReachable(true)
     store.setConnection('ok')
   } catch (err) {
     console.error('[bootstrap] failed:', err)
+    markPcReachable(false)
     store.setConnection('error', (err as Error).message)
   }
 }

@@ -1,259 +1,102 @@
-# Claude Code G2 — Voice-Controlled Claude Code on AR Glasses
+# OM3GA HUB — Even Realities G2 Smart Glasses Suite
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg)](https://www.typescriptlang.org/)
-[![Bun](https://img.shields.io/badge/Runtime-Bun-black.svg)](https://bun.sh)
-[![Even Realities G2](https://img.shields.io/badge/Hardware-Even%20Realities%20G2-orange.svg)](https://www.evenrealities.com)
+[![Runtime: Bun](https://img.shields.io/badge/Runtime-Bun-black.svg)](https://bun.sh)
+[![Hardware: Even Realities G2](https://img.shields.io/badge/Hardware-Even%20Realities%20G2-orange.svg)](https://www.evenrealities.com)
 
-Run **Claude Code** hands-free from your **Even Realities G2 AR glasses**. Tap the temple, speak your coding task, and watch Claude stream the result onto your heads-up display. File edits, shell commands, code generation — all by voice while your hands stay on the keyboard or in your pockets.
+**OM3GA HUB** is a voice-first, offline-capable heads-up display (HUD) suite for **Even Realities G2** smart glasses and the **R1 Ring**. It pairs a lightweight React/TypeScript Even Hub app with an optional self-hosted Bun backend for real-time AI assistants, coding terminals, live captions, translation, communications, and daily utilities.
 
-> **TL;DR:** A voice-first AI coding assistant that runs on smart glasses. Think GitHub Copilot but on your face, controlled entirely by voice and temple taps. Uses your existing Claude Max/Pro subscription — no API key needed.
+Canonical source: `https://repo.om3ga.ai` · Project home & live setup help: **[om3ga.ai](https://om3ga.ai)**
 
+---
+
+## Key Features
+
+### 100% Offline (Phone + G2 Glasses Only)
+- **Clear Voice:** Real-time speech-to-text live captions directly on the G2 HUD.
+- **Language Co-Pilot:** Live bidirectional conversation translation on the glasses and companion phone view, with optional spoken playback.
+- **Voice Wake (`"Hey Omega"`):** Hands-free command launcher for Clear Voice, Language Co-Pilot, SMS replies, notes, and modules.
+- **Home Favorites & Widget Shade:** Pin up to 4 favorite modules directly on the home screen for instant silent launching, plus a swipe-down quick widget shade.
+- **Local Notes:** Capture and review quick notes even without server connectivity.
+
+### With Self-Hosted Backend (PC / Linux / macOS + Tailscale)
+- **Contacts-Only Messages & Live Call Alerts:** Instant incoming/missed call banners with one-tap **Dismiss** or **Quick SMS** voice reply, plus threaded SMS/iMessage viewing. Filtered to saved contacts by default (configurable in Settings to allow all callers/texts).
+- **Claude Code Terminals:** Voice-controlled AI coding sessions with live-streamed transcripts on the G2 display.
+- **AI Assistants (O3 & Grok):** Fast voice queries routed through your own API keys or local bridge.
+- **Daily Utilities:** Calendar & agenda sync, turn-by-turn Drive Navigation, Crypto/Portfolio read-only tracker, Email triage, Markdown note sync, and PC/Mac media playback controls.
+
+---
+
+## Architecture
+
+```text
+Even Realities G2 (Display + Mics)
+  <-- BLE --> Even App Companion View (React / TypeScript HUD)
+    <-- HTTPS / Tailscale (REST + SSE Push) --> OM3GA Hub Backend (Bun)
+      <-- Optional SSH --> mac_relay.py (macOS Messages, Calls, Media)
 ```
-┌──────────────┐      ┌──────────────┐      ┌──────────────┐
-│  G2 glasses  │◄────►│  Your phone  │◄────►│  Your Mac    │
-│  mic + HUD   │ BT5  │  (WebView)   │ HTTP │  claude CLI  │
-└──────────────┘      └──────────────┘      └──────────────┘
-                                             uses your Claude
-                                             Max/Pro subscription
-```
 
-## Why?
-
-Claude Code in the terminal is amazing, but you have to look at your screen. With Claude Code G2, the AI output floats in your field of vision while you're doing other things — walking, whiteboarding, pair-programming, or just thinking with your hands free.
-
-**No API key required.** The backend spawns the `claude` CLI in headless stream-json mode, which bills against your Claude Pro/Max subscription via `claude auth login`. This is the same protocol the Claude Agent SDK uses internally, but billed against your existing subscription instead of per-token API pricing.
+- **`frontend/`** — Even Hub React/TypeScript app packaged as `.ehpk` (`even-toolkit` + Even Realities G2 SDK).
+- **`backend/`** — Bun/Express API server, SSE event hub, local Whisper/Soniox transcription, and optional integrations.
+- **`backend/mac_relay.py`** — Optional macOS relay for iMessage/SMS, Contacts sync, and Call History forwarding. *(An Android companion relay is planned for a future release.)*
 
 ---
 
-## Demo
+## Quick Start (Self-Hosted)
 
-<!-- Replace with your own recording -->
-<!-- ![Claude Code G2 Demo](docs/demo.gif) -->
-*Record a 15-second clip of the glasses in action and drop it here.*
+### 1. Prerequisites
+- [Bun](https://bun.sh) (v1.1+)
+- Even Realities G2 glasses + Even app (Even Hub developer/beta access)
+- Optional: [Tailscale](https://tailscale.com) for secure remote access from your phone to your backend host
 
----
-
-## Features
-
-- **Voice-first coding.** Tap → speak → tap. Whisper transcribes, Claude executes, HUD streams the result. No typing needed.
-- **Full-screen transcript.** See Claude's full response on a 576x288 green HUD — tool calls, file edits, code output, all live-streamed.
-- **Multi-session.** Browse past sessions in a sidebar overlay, switch between them instantly with cached transcripts.
-- **Project-aware.** Whitelist directories Claude can work in. Sessions auto-use your default project.
-- **Smart HUD.** Collapsed tool calls (`✓ Read(file.ts)`), turn separators, scroll bar, busy/done/idle indicators, connection loss warnings.
-- **Claude pixel-art logo.** Because even your HUD deserves branding.
-- **Zero API key.** Uses your Claude Max subscription via the local CLI. No `ANTHROPIC_API_KEY` needed.
-- **Secured.** Bearer token auth, generated on first boot, constant-time compared.
-- **One-command setup.** `./dev.sh` installs everything, starts everything, prints a QR code.
-
----
-
-## Quick Start
-
+### 2. Configure & Run Backend
 ```bash
-git clone https://github.com/sam-siavoshian/claude-code-g2.git
-cd claude-code-g2
-./dev.sh
+cd backend
+cp .env.example .env
+# Edit .env with any optional API keys (OPENAI_API_KEY, GEMINI_API_KEY, SONIOX_API_KEY, etc.)
+bun install
+bun run src/index.ts
 ```
+On first run, the backend initializes `~/.cc-g2/config.json` with a generated bearer token and listens on port `8787`.
 
-That's it. The script installs deps, starts the backend + tunnel + frontend, and prints a QR code. Scan it with the Even Realities App.
-
-### Requirements
-
-- **macOS** with Claude Max/Pro logged in via `claude auth login` ([install Claude Code](https://code.claude.com))
-- **[Homebrew](https://brew.sh)** (the dev script uses it to install `bun`, `cloudflared`, `qrencode`)
-- **OpenAI API key** for Whisper transcription (~$0.006/min) — set in `backend/.env`
-- **Even Realities G2 glasses** + the Even Realities App on your phone
-- Optional: [evenhub-simulator](https://www.npmjs.com/package/@evenrealities/evenhub-simulator) for desktop testing without glasses
-
----
-
-## Configure
-
-### `backend/.env`
-
+### 3. Build & Package Frontend (`.ehpk`)
 ```bash
-OPENAI_API_KEY=sk-...   # required for Whisper
-PORT=8787               # optional, default 8787
+cd frontend
+bun install
+bun run build
 ```
-
-### `~/.cc-g2/config.json` (auto-generated on first boot)
-
-```json
-{
-  "token": "<auto-generated bearer token>",
-  "projects": [
-    { "name": "myapp", "path": "/Users/you/code/myapp" }
-  ],
-  "defaultProjectName": "myapp",
-  "permissionMode": "bypassPermissions",
-  "model": "sonnet"
-}
-```
-
-The `token` is your auth key — treat it like an SSH private key. The `projects` array controls which directories Claude can access.
-
----
-
-## Controls
-
-| Gesture | In transcript | In sidebar |
-|---------|--------------|------------|
-| **Swipe up/down** | Scroll transcript (5 lines) | Move highlight |
-| **Tap** | Start voice follow-up | Open session / new recording |
-| **Double-tap** | Jump to bottom, or open menu | Delete session / go back |
-
-### Typical flow
-
-1. **New session:** Sidebar → `[+ new]` → tap → speak → tap to stop → confirm → Claude works
-2. **Follow-up:** Transcript view → tap → speak → tap to stop → confirm → Claude continues
-3. **Browse:** Swipe up/down to scroll through Claude's output
-4. **Switch sessions:** Double-tap → sidebar overlay → tap a session
-5. **Delete:** Sidebar → double-tap on a session → confirm
-
----
-
-## How It Works
-
-```
-┌──────────────────────────────┐
-│  frontend/ (Vite + React)    │
-│  runs in phone WebView       │
-│  • glass/    HUD screens     │
-│  • store.ts  shared state    │
-│  • audio.ts  mic capture     │
-└──────────────┬───────────────┘
-               │ HTTPS + Bearer token
-               ▼
-┌──────────────────────────────┐
-│  backend/ (Bun + Express)    │
-│  • /transcribe  → Whisper    │
-│  • /sessions    → CRUD       │
-│  • /events      → SSE stream │
-│  • SessionManager            │
-│        │ spawn               │
-│        ▼                     │
-│  claude -p                   │
-│    --input-format stream-json│
-│    --output-format stream-json
-│    --session-id <uuid>       │
-│    --dangerously-skip-perms  │
-└──────────────────────────────┘
-```
-
-The backend spawns the `claude` CLI in headless mode, writes user turns as JSON to stdin, and parses events from stdout. Each event (assistant text, tool call, result) is persisted to `~/.cc-g2/sessions.json` and pushed to the phone via Server-Sent Events, which drives the glasses HUD.
-
-The frontend is built on [even-toolkit](https://github.com/nicedoc/even-toolkit) — the per-screen glasses router, display builders, and nav helpers for Even Realities hardware.
-
----
-
-## Project Layout
-
-```
-backend/src/
-  index.ts                Express app + routes
-  config.ts               Config & bearer token
-  auth.ts                 Bearer middleware
-  events.ts               SSE pub-sub hub
-  transcribe.ts           Whisper endpoint
-  sessions/
-    store.ts              Disk-backed session store
-    claudeProc.ts         Spawns claude CLI, parses stream-json
-    manager.ts            Session orchestrator
-
-frontend/src/
-  App.tsx                 Companion pane (phone UI)
-  store.ts                Shared state (useSyncExternalStore)
-  api.ts                  authFetch + SseClient
-  audio.ts                Glasses mic capture + PCM normalization
-  screens/
-    Connect.tsx           Phone-side setup + session dashboard
-    Settings.tsx          Permission mode, model, default project
-  glass/
-    AppGlasses.tsx        useGlasses hook + all action side effects
-    splitView.ts          Split-mode renderer (sidebar browser)
-    selectors.ts          Screen router
-    logo.ts               Claude pixel-art loader
-    screens/
-      main.ts             Full-screen transcript + sidebar overlay
-      recording.ts        Voice recording (3-line minimal)
-      confirming.ts       Whisper result confirmation
-      picking.ts          Project picker (fallback)
-      answering.ts        Claude question answer picker
-```
-
----
-
-## Security
-
-- Bearer token in `~/.cc-g2/config.json` (file mode `0600`). Anyone with this token can run shell commands on your Mac via Claude's Bash tool.
-- Claude runs with `--dangerously-skip-permissions` by default for hands-free voice flow. Restrict the `projects` whitelist to trusted directories.
-- Cloudflare tunnel provides HTTPS. Bearer token is the real auth layer, not CORS.
-- If the token leaks, delete `~/.cc-g2/config.json` and restart — a new token auto-generates.
-
----
-
-## Manual Run (without `./dev.sh`)
-
+To test locally in the Even Hub simulator:
 ```bash
-# terminal 1: backend
-cd backend && bun run dev
-
-# terminal 2: tunnel
-cloudflared tunnel --url http://127.0.0.1:8787
-
-# terminal 3: frontend
-cd frontend && bun run dev
-
-# terminal 4: sideload
-cd frontend && bunx @evenrealities/evenhub-cli qr --url "http://<lan-ip>:5173"
+./dev-sim.sh
 ```
+To pair your phone with your backend, open **OM3GA HUB** inside the Even app, enter your backend URL (e.g., your Tailscale MagicDNS URL) and bearer token from `~/.cc-g2/config.json`.
 
-### Desktop testing (no glasses)
-
+### 4. Optional: macOS Messages & Calls Relay
+Set `MAC_SSH=youruser@your-mac-ip` (and optionally `SELF_PHONE_NUMBERS` / `SELF_CONTACT_NAMES`) in `backend/.env`, ensure SSH key auth and Full Disk Access for `sshd` are enabled on your Mac, and run:
 ```bash
-bun i -g @evenrealities/evenhub-simulator
-evenhub-simulator http://localhost:5173
+python3 backend/mac_relay.py
 ```
+
+---
+
+## Controls & UX Notes
+
+- **1-Tap Shortcut (Off by default):** Intentionally disabled out of the box because the R1 Ring frequently misreads swipes and double-taps as single taps (and adjusting the frames can trigger temple taps). You can optionally enable it in Settings, or use **Home Favorites**, the **phone app**, or **Voice Wake** for reliable launches.
+- **Calls & Text Alerts Filter (Contacts Only by default):** Only saved contacts appear in Messages, Call Alerts, and Live Incoming Call pop-ups by default. Switch to **All Callers & Texts** in Settings if you want unknown numbers included.
 
 ---
 
 ## Contributing
 
-PRs welcome. Keep them small and focused.
-
-```bash
-cd backend && bun run typecheck
-cd frontend && bun run build
-```
-
-- Run both checks before opening a PR.
-- If you touched the glasses UI, test with the simulator.
-- Atomic commits, imperative subject line (`fix: ...`, `feat: ...`).
+Contributions, bug reports, and feature ideas are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for local verification steps (`smoke-check.sh`, typecheck, and build checks).
 
 ---
 
-## Built With
+## Credits & License
 
-- [Claude Code CLI](https://code.claude.com) — AI coding agent
-- [Even Realities G2](https://www.evenrealities.com) — AR smart glasses
-- [even-toolkit](https://github.com/nicedoc/even-toolkit) — glasses UI framework
-- [Bun](https://bun.sh) — JavaScript runtime
-- [OpenAI Whisper](https://openai.com/research/whisper) — speech-to-text
-- [Cloudflare Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) — secure HTTPS tunnel
+Licensed under the [MIT License](./LICENSE).
 
----
-
-## License
-
-[MIT](./LICENSE) © Saam Siavoshian
-
-## Author
-
-**Saam Siavoshian**
-- X: [@samsiavoshian](https://x.com/samsiavoshian)
-- Email: samsiavoshian2009@gmail.com
-
----
-
-Built at the speed of ⚡ and with ❤️
+- Upstream foundation forked from [`sam-siavoshian/claude-code-g2`](https://github.com/sam-siavoshian/claude-code-g2) (MIT License, © Saam Siavoshian).
+- Glasses screen routing and UI toolkit powered by [`even-toolkit`](https://github.com/fabioglimb/even-toolkit).
+- OM3GA HUB extensions, offline suite, voice wake, communications relay, and G2/R1 refinements © 2026 [OM3GA](https://om3ga.ai).

@@ -24,3 +24,14 @@ frontend/glasses_*.png
 /HELLO*
 !/README.md
 .gstack/
+
+# Build artifacts, backups, python caches, and local env files
+*.bak
+*.ehpk
+.whisper-venv/
+**/__pycache__/
+*.pyc
+backend/.env
+backend/.env.local
+frontend/.env
+frontend/.env.local

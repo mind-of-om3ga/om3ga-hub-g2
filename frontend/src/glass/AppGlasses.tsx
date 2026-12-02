@@ -1,3 +1,28 @@
+import { createCalendarEventFromVoice, subscribeCalendar } from '../calendarClient'
+import { subscribeMedia } from '../mediaClient'
+import { subscribeClearVoice } from '../clearVoiceClient'
+import { subscribeCopilotConversation } from '../copilotConversationClient'
+import { subscribeDisplayState, setDisplayOff } from '../displayState'
+import { startVoiceWakeEngine, subscribeVoiceWake, setVoiceWakePaused } from '../voiceWakeClient'
+import { startDriveNavigation, subscribeDriveNav } from '../driveNavClient'
+import { startTickerPolling } from '../xrpTicker'
+import { subscribeOffline, startOfflineAutoEngine } from '../offlineEngine'
+import { askO3, subscribeO3 } from '../o3Client'
+import { askGrok, subscribeGrok } from '../grokClient'
+import { sendVoiceEmailReply, subscribeEmail } from '../emailClient'
+import { subscribeHubConfig, startHubAuxEngines } from '../hubConfig'
+import { refreshSms, startSmsPolling, getActiveSmsRecipient, setActiveSmsRecipient, sendSmsReply, triggerLiveCallAlert } from '../smsClient'
+import {
+  startNotesPolling,
+  refreshNotes,
+  getCustomVoiceIntent,
+  setCustomVoiceIntent,
+  getCustomVoiceLang,
+  createNoteItem,
+  cleanNoteSubject,
+  appendNoteItem,
+  translateSpanish,
+} from '../hubExtrasClient'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useGlasses } from 'even-toolkit/useGlasses'
@@ -49,10 +74,58 @@ function pathToScreen(pathname: string): string {
 }
 
 export function AppGlasses() {
+  void appSplash; void toSplitView;
+  const [, setOm3gaTick] = useState(0)
+  useEffect(() => {
+    const unsubSms = startSmsPolling(() => setOm3gaTick((n) => n + 1))
+    const unsubXrp = startTickerPolling(() => setOm3gaTick((n) => n + 1))
+    const unsubNotes = startNotesPolling(() => setOm3gaTick((n) => n + 1))
+    const unsubOff = subscribeOffline(() => setOm3gaTick((n) => n + 1))
+    const stopAutoOff = startOfflineAutoEngine(() => store.getState().backendUrl)
+    const unsubO3 = subscribeO3(() => setOm3gaTick((n) => n + 1))
+    const unsubGrok = subscribeGrok(() => setOm3gaTick((n) => n + 1))
+    const unsubEmail = subscribeEmail(() => setOm3gaTick((n) => n + 1))
+    const unsubCfg = subscribeHubConfig(() => setOm3gaTick((n) => n + 1))
+    const stopAux = startHubAuxEngines()
+    return () => { unsubSms(); unsubXrp(); unsubNotes(); unsubOff(); stopAutoOff(); unsubO3(); unsubGrok(); unsubEmail(); unsubCfg(); stopAux() }
+  }, [])
+
+  useEffect(() => {
+    return subscribeDriveNav(() => setOm3gaTick((n) => n + 1))
+  }, [])
+
+  useEffect(() => {
+    return subscribeCalendar(() => setOm3gaTick((n) => n + 1))
+  }, [])
+  useEffect(() => {
+    return subscribeMedia(() => setOm3gaTick((n) => n + 1))
+  }, [])
+  useEffect(() => {
+    return subscribeClearVoice(() => setOm3gaTick((n) => n + 1))
+  }, [])
+  useEffect(() => {
+    return subscribeCopilotConversation(() => setOm3gaTick((n) => n + 1))
+  }, [])
+  useEffect(() => {
+    return subscribeDisplayState(() => setOm3gaTick((n) => n + 1))
+  }, [])
+  useEffect(() => {
+    const stopWake = startVoiceWakeEngine()
+    const unsubWake = subscribeVoiceWake(() => setOm3gaTick((n) => n + 1))
+    return () => { stopWake(); unsubWake() }
+  }, [])
   const state = useAppState()
   const navigate = useNavigate()
 
   useEffect(() => {
+    const appVoiceBusy =
+      isRecordingMode(state.mode) ||
+      state.mode === 'transcribing' ||
+      state.mode === 'confirming-transcript'
+    setVoiceWakePaused(appVoiceBusy)
+  }, [state.mode])
+
+    useEffect(() => {
     const target = MODE_PATHS[state.mode]
     if (target && window.location.pathname !== target) {
       navigate(target, { replace: true })
@@ -71,21 +144,18 @@ export function AppGlasses() {
     return () => clearInterval(iv)
   }, [state.mode, state.confirmAction])
 
-  // Error toast auto-clear after 4 seconds.
   useEffect(() => {
     if (!state.error) return
     const t = setTimeout(() => store.setError(null), 4000)
     return () => clearTimeout(t)
   }, [state.error])
 
-  // Idle dimming re-render trigger.
   useEffect(() => {
     if (state.mode !== 'main') return
     const t = setTimeout(() => setTick((t) => (t + 1) & 0xff), 31_000)
     return () => clearTimeout(t)
   }, [state.lastActivityAt, state.mode])
 
-  // Global SSE stream.
   useEffect(() => {
     if (!state.backendUrl || !state.token) return
     const client = new SseClient('*', (ev: SseEvent) => {
@@ -106,6 +176,16 @@ export function AppGlasses() {
           }
         } else if (g.kind === 'session_deleted') {
           store.deleteSession(g.sessionId)
+        } else if (g.kind === 'incoming_call') {
+          const shown = triggerLiveCallAlert({
+            id: g.call.id,
+            caller: g.call.caller,
+            address: g.call.address,
+            status: g.call.status,
+            ts: g.call.ts,
+            isContact: g.call.isContact,
+          })
+          if (shown) setDisplayOff(false)
         }
       } else if (ev.kind === 'transcript') {
         const tevt = ev.event
@@ -134,6 +214,21 @@ export function AppGlasses() {
   useEffect(() => {
     if (!state.backendUrl || !state.token) return
     void bootstrap()
+    void refreshSms()
+    void refreshNotes()
+    let pollCount = 0
+    const timer = setInterval(() => {
+      pollCount = (pollCount + 1) % 4
+      if (pollCount === 0) void bootstrap()
+      const sid = store.getState().activeSessionId
+      void refreshSms()
+      if (sid && store.getState().mode === 'main') {
+        void getSession(sid).then((s) => {
+          if (s && s.transcript) store.openSession(sid, s.transcript)
+        }).catch(() => {})
+      }
+    }, 1500)
+    return () => clearInterval(timer)
   }, [state.backendUrl, state.token])
 
   const snapshot: AppSnapshot = {
@@ -167,6 +262,7 @@ export function AppGlasses() {
       await startCapture()
     } catch (err) {
       console.error('[glass] startCapture failed:', err)
+      setCustomVoiceIntent(null)
       store.setError('Mic open failed')
       store.enterMode(fallbackModeAfterRecording())
     }
@@ -179,7 +275,8 @@ export function AppGlasses() {
       return null
     }
     store.enterMode('transcribing')
-    const text = await transcribeAudio(pcm)
+    const lang = getCustomVoiceLang()
+    const text = await transcribeAudio(pcm, lang)
     if (!text || text.length < 2) {
       store.setError("Didn't catch that")
       return null
@@ -187,23 +284,120 @@ export function AppGlasses() {
     return text
   }
 
-  // Execute confirmed transcript — either create new session or send follow-up.
   async function executeTranscriptFlow(flow: 'new' | 'turn') {
     store.setConfirmTranscriptFlow(null)
+    const pendingText = store.getState().pendingTranscript
+    const customIntent = getCustomVoiceIntent()
+
+    // 1) Custom v0.2.29 voice flows: Notes (2-step) & Spanish Co-Pilot
+    if (customIntent && pendingText) {
+      if (customIntent.kind === 'o3-ask') {
+        const msg = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void askO3(msg, 'glasses')
+        return
+      }
+      if (customIntent.kind === 'nav-dest') {
+        const dest = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void startDriveNavigation(dest)
+        return
+      }
+      if (customIntent.kind === 'cal-add') {
+        const spoken = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void createCalendarEventFromVoice(spoken)
+        return
+      }
+      if (customIntent.kind === 'grok-ask') {
+        const msg = pendingText.trim()
+        const sid = customIntent.sessionId
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void askGrok(msg, sid)
+        return
+      }
+      if (customIntent.kind === 'email-reply') {
+        const msg = pendingText.trim()
+        const { accountId, to, subject, messageId, references } = customIntent
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void sendVoiceEmailReply(accountId, to, subject, msg, messageId, references)
+        return
+      }
+      if (customIntent.kind === 'note-subject') {
+        const subject = cleanNoteSubject(pendingText)
+        store.setPendingTranscript(null)
+        setCustomVoiceIntent({ kind: 'note-body', subject })
+        await beginRecording('recording-new')
+        return
+      }
+      if (customIntent.kind === 'note-append') {
+        const addition = pendingText.trim()
+        const noteId = customIntent.noteId
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        await appendNoteItem(noteId, addition)
+        return
+      }
+      if (customIntent.kind === 'note-body') {
+        const body = pendingText.trim()
+        const subject = customIntent.subject
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        await createNoteItem(subject, body)
+        return
+      }
+      if (customIntent.kind === 'spanish-them') {
+        const heardEs = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void translateSpanish('them', heardEs)
+        return
+      }
+      if (customIntent.kind === 'spanish-say') {
+        const heardEn = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void translateSpanish('say', heardEn)
+        return
+      }
+    }
+
+    // 2) SMS reply flow
+    const smsTo = getActiveSmsRecipient()
+    if (smsTo && pendingText) {
+      await sendSmsReply(smsTo, pendingText)
+      setActiveSmsRecipient(null)
+      store.setPendingTranscript(null)
+      store.enterMode('main')
+      return
+    }
+
+    // 3) Terminal session flows
     if (flow === 'new') {
       const text = store.getState().pendingTranscript
       if (!text) { store.enterMode('main'); return }
-      // Use default project — no picker. If no default and >1 project, fall back to picker.
       const { defaultProjectName, projects } = store.getState()
       const projectName = defaultProjectName ?? projects[0]
       if (!projectName) {
-        // Edge case: no projects configured at all
         store.setError('No project configured')
         store.enterMode('main')
         return
       }
       if (!defaultProjectName && projects.length > 1) {
-        // Multiple projects, no default — show picker as fallback
         store.enterMode('picking-project')
         return
       }
@@ -219,8 +413,8 @@ export function AppGlasses() {
         store.enterMode('main')
       }
     } else {
-      const sid = store.getState().activeSessionId
       const text = store.getState().pendingTranscript
+      const sid = store.getState().activeSessionId
       if (!sid || !text) { store.enterMode('main'); return }
       try {
         await sendTurn(sid, text)
@@ -243,6 +437,8 @@ export function AppGlasses() {
     },
     cancelRecording() {
       void stopCapture().catch(() => {})
+      setCustomVoiceIntent(null)
+      setActiveSmsRecipient(null)
       store.setPendingTranscript(null)
       store.setConfirmTranscriptFlow(null)
       store.enterMode(fallbackModeAfterRecording())
@@ -250,29 +446,41 @@ export function AppGlasses() {
     async stopNewRecordingAndTranscribe() {
       try {
         const text = await finishRecordingToText()
-        if (text == null) { store.enterMode('main'); return }
+        if (text == null) {
+          setCustomVoiceIntent(null)
+          store.enterMode('main')
+          return
+        }
         store.setPendingTranscript(text)
         store.setConfirmTranscriptFlow('new')
         store.enterMode('confirming-transcript')
-        // No auto-send timer. User must explicitly tap to confirm.
       } catch (err) {
         console.error('[glass] transcribe failed:', err)
+        setCustomVoiceIntent(null)
         store.setError('Transcription failed')
         store.enterMode('main')
       }
     },
     async stopTurnRecordingAndSend() {
+      const customIntent = getCustomVoiceIntent()
+      const smsTo = getActiveSmsRecipient()
       const sid = store.getState().activeSessionId
-      if (!sid) { store.enterMode('main'); return }
+      if (!sid && !smsTo && !customIntent) { store.enterMode('main'); return }
       try {
         const text = await finishRecordingToText()
-        if (text == null) { store.enterMode('main'); return }
+        if (text == null) {
+          setActiveSmsRecipient(null)
+          if (smsTo) store.setError('No speech heard — 2tap to retry')
+          store.enterMode('main')
+          return
+        }
         store.setPendingTranscript(text)
         store.setConfirmTranscriptFlow('turn')
         store.enterMode('confirming-transcript')
       } catch (err) {
         console.error('[glass] follow-up turn failed:', err)
-        store.setError('Turn failed')
+        setActiveSmsRecipient(null)
+        store.setError(smsTo ? 'Reply failed — 2tap to retry' : 'Turn failed')
         store.enterMode('main')
       }
     },
@@ -342,7 +550,15 @@ export function AppGlasses() {
       const flow = store.getState().confirmTranscriptFlow
       if (flow) void executeTranscriptFlow(flow)
     },
+    retryTranscript() {
+      const flow = store.getState().confirmTranscriptFlow
+      store.setPendingTranscript(null)
+      store.setConfirmTranscriptFlow(null)
+      if (flow === 'turn') void beginRecording('recording-turn')
+      else void beginRecording('recording-new')
+    },
     cancelTranscript() {
+      setCustomVoiceIntent(null)
       store.setPendingTranscript(null)
       store.setConfirmTranscriptFlow(null)
       store.enterMode('main')
@@ -371,40 +587,32 @@ export function AppGlasses() {
 
   const deriveScreen = useCallback((pathname: string) => pathToScreen(pathname), [])
 
-  // Dynamic page mode: full-screen text when a session is active (no sidebar
-  // eating 31% of screen), split view only for session browser (no active session).
-  // Load Claude logo PNG for the sidebar/home screen.
-  const [logoTiles, setLogoTiles] = useState<
+  const [, setLogoTiles] = useState<
     { id: number; name: string; bytes: Uint8Array; x: number; y: number; w: number; h: number }[]
   >([])
   useEffect(() => {
     void loadClaudeLogo().then((bytes) => {
       if (bytes) {
-        // Position: top-right corner, 80x80 (scaled down from original).
         setLogoTiles([{ id: 1, name: 'claude', bytes, x: 480, y: 0, w: 80, h: 80 }])
       }
     })
   }, [])
 
-  const getPageMode = useCallback((screen: string) => {
-    if (screen !== 'main') return 'text' as const
-    const snap = snapshotRef.current
-    // Home mode for sidebar (shows Claude logo image + text list).
-    // Text mode for active session transcript (full-screen, no images).
-    if (!snap.activeSessionId || snap.sidebarVisible) return 'home' as const
+  const getPageMode = useCallback((_screen: string) => {
     return 'text' as const
   }, [])
 
   useGlasses({
     getSnapshot,
     toDisplayData,
-    toSplit: toSplitView,
+    toSplit: undefined,
     onGlassAction: handleGlassAction,
     deriveScreen,
-    appName: 'CLAUDE CODE G2',
-    splash: appSplash,
+    appName: 'OM3GA HUB',
+    shutdownOnHomeBack: false,
+    splash: undefined,
     getPageMode,
-    homeImageTiles: logoTiles.length > 0 ? logoTiles : undefined,
+    homeImageTiles: undefined,
   })
 
   return null

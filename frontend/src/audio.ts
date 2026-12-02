@@ -1,22 +1,29 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 
-// Audio capture from the glasses mic array.
-//
-// audioControl is a singleton on the glasses — only one capture session can
-// be active at a time. We enforce that with a module-level `active` flag.
+// Unified G2 BLE microphone multiplexer:
+// - Foreground capture (`startCapture` / `stopCapture`) gets exclusive audio while active.
+// - Clear Voice tap (`setClearVoiceAudioTap`) takes priority over the background wake tap
+//   so only one transcription pipeline runs at a time without cycling BLE audio.
+// - Background tap (`setBackgroundAudioTap` for "Hey OM3GA") runs whenever both are idle.
 
 let chunks: Uint8Array[] = []
 let unsubscribe: (() => void) | null = null
-let active = false
+let hwOpen = false
+let fgActive = false
+let bgTap: ((pcm: Uint8Array) => void) | null = null
+export interface AudioFrameMeta {
+  speakerRole?: string
+  direction?: number | null
+}
+
+let cvTap: ((pcm: Uint8Array, meta?: AudioFrameMeta) => void) | null = null
+let bgPacketCount = 0
+let syncPromise: Promise<boolean> | null = null
 
 async function getBridge() {
   return waitForEvenAppBridge()
 }
 
-// The SDK type says `audioPcm: Uint8Array`, but the bridge ships PCM across a
-// JSON channel — on the wire it arrives as a number[] or a base64 string
-// depending on host. Normalize to Uint8Array or we silently drop every chunk
-// and stopCapture() returns an empty buffer ("died after listening").
 function toUint8(pcm: unknown): Uint8Array | null {
   if (!pcm) return null
   if (pcm instanceof Uint8Array) return new Uint8Array(pcm)
@@ -38,52 +45,125 @@ function toUint8(pcm: unknown): Uint8Array | null {
   return null
 }
 
-export async function startCapture(): Promise<void> {
-  if (active) return
-  const bridge = await getBridge()
-  chunks = []
-  let chunkCount = 0
-  unsubscribe = bridge.onEvenHubEvent((event) => {
-    const ae = event.audioEvent
-    if (!ae) return
-    const u8 = toUint8(ae.audioPcm as unknown)
-    if (u8 && u8.length > 0) {
-      chunks.push(u8)
-      chunkCount++
-      if (chunkCount === 1) console.log('[audio] first chunk', u8.length, 'bytes')
+async function ensureHardwareState(): Promise<boolean> {
+  if (syncPromise) return syncPromise
+  syncPromise = (async () => {
+    const wantOpen = fgActive || bgTap !== null || cvTap !== null
+    const bridge = await getBridge()
+
+    if (wantOpen && !hwOpen) {
+      unsubscribe?.()
+      unsubscribe = bridge.onEvenHubEvent((event) => {
+        const ae = event.audioEvent
+        if (!ae) return
+        const u8 = toUint8(ae.audioPcm as unknown)
+        if (!u8 || u8.length === 0) return
+        if (fgActive) {
+          chunks.push(u8)
+        } else if (cvTap) {
+          cvTap(u8, {
+            speakerRole:
+              typeof ae.speakerRole === 'string'
+                ? ae.speakerRole
+                : typeof (ae as unknown as Record<string, unknown>)['speaker_role'] === 'string'
+                  ? String((ae as unknown as Record<string, unknown>)['speaker_role'])
+                  : undefined,
+            direction: typeof ae.direction === 'number' || ae.direction === null ? ae.direction : undefined,
+          })
+        } else if (bgTap) {
+          bgPacketCount++
+          bgTap(u8)
+        }
+      })
+      try {
+        await bridge.audioControl(true)
+        hwOpen = true
+        return true
+      } catch (err) {
+        console.warn('[audio] audioControl(true) failed:', err)
+        unsubscribe?.()
+        unsubscribe = null
+        hwOpen = false
+        return false
+      }
     }
-  })
+
+    if (!wantOpen && hwOpen) {
+      try {
+        await bridge.audioControl(false)
+      } catch (err) {
+        console.warn('[audio] audioControl(false) failed:', err)
+      }
+      unsubscribe?.()
+      unsubscribe = null
+      hwOpen = false
+    }
+    return hwOpen
+  })()
+
   try {
-    await bridge.audioControl(true)
-    active = true
-  } catch (err) {
-    unsubscribe?.()
-    unsubscribe = null
-    throw err
+    return await syncPromise
+  } finally {
+    syncPromise = null
+  }
+}
+
+export async function startCapture(): Promise<void> {
+  if (fgActive) return
+  chunks = []
+  fgActive = true
+  const ok = await ensureHardwareState()
+  if (!ok) {
+    fgActive = false
+    throw new Error('Failed to open glasses microphone')
   }
 }
 
 export async function stopCapture(): Promise<Uint8Array | null> {
-  if (!active) return null
-  const bridge = await getBridge()
-  try {
-    await bridge.audioControl(false)
-  } catch (err) {
-    console.warn('[audio] audioControl(false) failed:', err)
-  }
-  unsubscribe?.()
-  unsubscribe = null
-  active = false
+  if (!fgActive) return null
+  fgActive = false
+  const captured = chunks
+  chunks = []
+  await ensureHardwareState()
 
-  console.log('[audio] stopCapture:', chunks.length, 'chunks')
-  if (chunks.length === 0) return null
-  const total = chunks.reduce((sum, c) => sum + c.length, 0)
+  if (captured.length === 0) return null
+  const total = captured.reduce((sum, c) => sum + c.length, 0)
   const out = new Uint8Array(total)
   let offset = 0
-  for (const c of chunks) {
+  for (const c of captured) {
     out.set(c, offset)
     offset += c.length
   }
-  chunks = []
   return out
+}
+
+export async function setBackgroundAudioTap(
+  tap: ((pcm: Uint8Array) => void) | null
+): Promise<boolean> {
+  bgTap = tap
+  if (!tap) bgPacketCount = 0
+  return ensureHardwareState()
+}
+
+export async function setClearVoiceAudioTap(
+  tap: ((pcm: Uint8Array, meta?: AudioFrameMeta) => void) | null
+): Promise<boolean> {
+  cvTap = tap
+  return ensureHardwareState()
+}
+
+export function isGlassesMicActive(): boolean {
+  return fgActive
+}
+
+export function isBackgroundMicRunning(): boolean {
+  return hwOpen && bgTap !== null
+}
+
+export function isClearVoiceMicRunning(): boolean {
+  return hwOpen && cvTap !== null
+}
+
+export function getBackgroundMicPacketCount(): number {
+  return bgPacketCount
 }

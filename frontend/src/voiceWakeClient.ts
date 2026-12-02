@@ -1,0 +1,1219 @@
+import { transcribeWakeAudio } from './api'
+import {
+  isGlassesMicActive,
+  setBackgroundAudioTap,
+  isBackgroundMicRunning,
+  getBackgroundMicPacketCount,
+} from './audio'
+import { getHubPrefs, subscribeHubConfig, updateHubPrefs } from './hubConfig'
+import { getClearVoiceSettings } from './clearVoiceClient'
+import { setDisplayOff, validateBrightnessForClearVoice, type DisplayBrightnessLevel } from './displayState'
+import {
+  findContactByVoiceQuery,
+  sendSmsReply,
+  type ContactEntry,
+} from './smsClient'
+import { askGrok, setActiveGrokSessionId, refreshGrokSessions } from './grokClient'
+import { askO3, setO3Cursor } from './o3Client'
+import { startDriveNavigation, stopDriveNavigation } from './driveNavClient'
+import { refreshCalendarAgenda } from './calendarClient'
+import { refreshCryptoPrices } from './cryptoClient'
+import { loadEmailAccounts } from './emailClient'
+import { sendMediaAction } from './mediaClient'
+import {
+  translateSpanish,
+  getCopilotLang,
+  cycleCopilotLang,
+  type CopilotLang,
+} from './hubExtrasClient'
+
+export type VoiceWakeTargetScreen =
+  | { screen: 'home' }
+  | { screen: 'hub' }
+  | { screen: 'voice-commands' }
+  | { screen: 'grok' }
+  | { screen: 'o3' }
+  | { screen: 'messages'; contact?: string; address?: string }
+  | { screen: 'calls' }
+  | { screen: 'email' }
+  | { screen: 'calendar' }
+  | { screen: 'crypto' }
+  | { screen: 'nav' }
+  | { screen: 'notes' }
+  | { screen: 'spanish' }
+  | { screen: 'open-widgets' }
+  | { screen: 'close-widgets' }
+  | { screen: 'clear-voice-start' }
+  | { screen: 'clear-voice-stop' }
+  | { screen: 'copilot-conv-start' }
+  | { screen: 'copilot-conv-stop' }
+
+
+export const VOICE_COMMANDS_LIST: readonly string[] = [
+  'Prefix all with "Hey Omega, ..."',
+  '── NAVIGATION & SCREENS ──',
+  'Go home / Home screen (clock)',
+  'Go to dashboard / Open hub',
+  'Open widgets / Close widgets',
+  'List all voice commands',
+  'Cancel / Never mind',
+  '── DISPLAY & BRIGHTNESS ──',
+  'Display off / Display on',
+  'Brightness level 1-5',
+  'Brightness up / Brightness down',
+  'Dim display / Brighten display',
+  '── CLEAR VOICE ──',
+  'Start Clear Voice / Live captions',
+  'Stop Clear Voice',
+  '── LANGUAGE CO-PILOT ──',
+  'Start Copilot conversation mode',
+  'Stop Copilot conversation mode',
+  'Open Language Co-Pilot',
+  'Translate [to es/ru/zh] <phrase>',
+  '── AI ASSISTANTS ──',
+  'Open O3 / Ask O3 <question>',
+  'Open Grok / Ask Grok <question>',
+  '── COMMS & APPS ──',
+  'Text <contact> (2-step SMS)',
+  'Open messages / Open calls',
+  'Open email / Open calendar',
+  'Open notes / Open crypto',
+  '── DRIVE NAVIGATION ──',
+  'Navigate to <place>',
+  'Open navigation / Stop navigation',
+  '── MEDIA CONTROLS ──',
+  'Play / Pause',
+  'Next track / Previous track',
+  'Volume up / Volume down',
+]
+
+export type VoiceWakeOverlayState =
+  | 'off'
+  | 'listening'
+  | 'processing'
+  | 'confirm-contact'
+  | 'dictate-message'
+  | 'confirm-message'
+  | 'result'
+
+export interface VoiceWakeOverlayModel {
+  state: VoiceWakeOverlayState
+  blinkOn: boolean
+  contactName: string
+  contactAddress: string
+  draftMessage: string
+  selectedOption: 0 | 1 | 2
+  statusLine: string
+}
+
+export interface VoiceWakeStatus {
+  enabled: boolean
+  listening: boolean
+  packetsReceived: number
+  pausedByAppMic: boolean
+  armed: boolean
+  transcribing: boolean
+  micError: string
+  lastHeard: string
+  lastCommand: string
+  lastAt: number
+}
+
+interface SmsFlowState {
+  stage: 'confirm-contact' | 'dictate-message' | 'confirm-message'
+  contact: ContactEntry
+  draftMessage: string
+  selectedOption: 0 | 1 | 2
+  expiresAt: number
+}
+
+const TARGET_SR = 16000
+const RING_SECONDS = 12
+const RING_LEN = TARGET_SR * RING_SECONDS
+const PRE_ROLL_SAMPLES = Math.round(TARGET_SR * 0.25)
+const OVERLAP_SAMPLES = Math.round(TARGET_SR * 0.45)
+const MIN_UTTERANCE_SAMPLES = Math.round(TARGET_SR * 0.28)
+const MAX_WAKE_SAMPLES = Math.round(TARGET_SR * 3.0)
+const MAX_DICTATE_SAMPLES = Math.round(TARGET_SR * 9.5)
+const SILENCE_WAKE_MS = 260
+const SILENCE_CONFIRM_MS = 450
+const SILENCE_DICTATE_MS = 900
+const ARMED_WINDOW_MS = 60000
+const CONFIRM_TIMEOUT_MS = 12000
+const DICTATE_TIMEOUT_MS = 30000
+const BLINK_ON_MS = 750
+const BLINK_OFF_MS = 280
+const OPTION_MOVE_DEBOUNCE_MS = 140
+
+let glassesBridge: ((cmd: VoiceWakeTargetScreen) => void) | null = null
+export function registerGlassesVoiceBridge(fn: (cmd: VoiceWakeTargetScreen) => void): void {
+  glassesBridge = fn
+}
+
+const subs = new Set<() => void>()
+function emit(): void {
+  subs.forEach((fn) => fn())
+}
+export function subscribeVoiceWake(fn: () => void): () => void {
+  subs.add(fn)
+  return () => {
+    subs.delete(fn)
+  }
+}
+
+const ringBuf = new Int16Array(RING_LEN)
+let totalWritten = 0
+let inSpeech = false
+let speechStartSample = 0
+let liveWakeActive = false
+let processingWakeCmd = false
+let processingLabel = ''
+let lastVoiceMs = 0
+let noiseFloor = 0.015
+let pausedByAppMic = false
+let ttsEchoGateActive = false
+let ttsEchoGateUntil = 0
+let transcribing = false
+let queuedFinalPcm: Uint8Array | null = null
+let armedUntil = 0
+let armedExpireTimer: ReturnType<typeof setTimeout> | null = null
+
+let blinkOn = true
+let blinkTimer: ReturnType<typeof setTimeout> | null = null
+let lastOptionMoveMs = 0
+
+let smsFlow: SmsFlowState | null = null
+let smsExpiryTimer: ReturnType<typeof setInterval> | null = null
+
+let resultOverlayText = ''
+let resultOverlayUntil = 0
+
+let hudBanner = ''
+let hudBannerUntil = 0
+let micError = ''
+let lastHeard = ''
+let lastCommand = ''
+let lastAt = 0
+let engineBooted = false
+let keepAliveTimer: ReturnType<typeof setInterval> | null = null
+
+function resetAudioBufferState(): void {
+  inSpeech = false
+  queuedFinalPcm = null
+}
+
+function stopBlinkLoop(): void {
+  if (blinkTimer) {
+    clearTimeout(blinkTimer)
+    blinkTimer = null
+  }
+  blinkOn = true
+}
+
+function shouldBlinkNow(): boolean {
+  if (pausedByAppMic || !getHubPrefs().voiceWakeEnabled) return false
+  if (processingWakeCmd) return false
+  if (smsFlow?.stage === 'dictate-message') return true
+  if (!smsFlow && (liveWakeActive || Date.now() < armedUntil)) return true
+  return false
+}
+
+function scheduleNextBlink(): void {
+  if (blinkTimer) {
+    clearTimeout(blinkTimer)
+    blinkTimer = null
+  }
+  if (!shouldBlinkNow()) {
+    blinkOn = true
+    return
+  }
+  const delay = blinkOn ? BLINK_ON_MS : BLINK_OFF_MS
+  blinkTimer = setTimeout(() => {
+    blinkTimer = null
+    if (!shouldBlinkNow()) {
+      blinkOn = true
+      emit()
+      return
+    }
+    blinkOn = !blinkOn
+    emit()
+    scheduleNextBlink()
+  }, delay)
+}
+
+function startBlinkLoopImmediate(): void {
+  if (blinkTimer) {
+    clearTimeout(blinkTimer)
+    blinkTimer = null
+  }
+  blinkOn = true
+  emit()
+  scheduleNextBlink()
+}
+
+function clearArmedTimer(): void {
+  if (armedExpireTimer) {
+    clearTimeout(armedExpireTimer)
+    armedExpireTimer = null
+  }
+}
+
+function armListeningWindow(ms = ARMED_WINDOW_MS): void {
+  armedUntil = Date.now() + ms
+  clearArmedTimer()
+  armedExpireTimer = setTimeout(() => {
+    armedExpireTimer = null
+    if (Date.now() >= armedUntil) {
+      armedUntil = 0
+      stopBlinkLoop()
+      emit()
+    }
+  }, ms + 60)
+  startBlinkLoopImmediate()
+}
+
+function disarmListeningWindow(): void {
+  armedUntil = 0
+  clearArmedTimer()
+  if (!smsFlow || smsFlow.stage !== 'dictate-message') {
+    stopBlinkLoop()
+  }
+}
+
+function stopSmsExpiryTimer(): void {
+  if (smsExpiryTimer) {
+    clearInterval(smsExpiryTimer)
+    smsExpiryTimer = null
+  }
+}
+
+function showResultOverlay(msg: string, durationMs = 1900): void {
+  stopBlinkLoop()
+  resultOverlayText = msg
+  resultOverlayUntil = Date.now() + durationMs
+  hudBanner = msg
+  hudBannerUntil = Date.now() + durationMs + 1000
+  emit()
+  setTimeout(() => {
+    if (Date.now() >= resultOverlayUntil) {
+      resultOverlayText = ''
+      emit()
+    }
+  }, durationMs + 60)
+}
+
+function setHudFlash(msg: string, durationMs = 2600): void {
+  hudBanner = msg
+  hudBannerUntil = Date.now() + durationMs
+  emit()
+  setTimeout(() => emit(), durationMs + 60)
+}
+
+function ensureSmsExpiryTimer(): void {
+  if (smsExpiryTimer) return
+  smsExpiryTimer = setInterval(() => {
+    if (!smsFlow) {
+      stopSmsExpiryTimer()
+      return
+    }
+    if (!transcribing && !inSpeech && Date.now() >= smsFlow.expiresAt) {
+      smsFlow = null
+      stopSmsExpiryTimer()
+      stopBlinkLoop()
+      resetAudioBufferState()
+      showResultOverlay('[✕ Timed out · not sent]', 1800)
+    }
+  }, 500)
+}
+
+function clearSmsFlow(flashMsg?: string): void {
+  smsFlow = null
+  stopSmsExpiryTimer()
+  stopBlinkLoop()
+  resetAudioBufferState()
+  if (flashMsg) {
+    showResultOverlay(flashMsg, 1800)
+  } else {
+    emit()
+  }
+}
+
+export function getVoiceWakeOverlayState(): VoiceWakeOverlayState {
+  if (pausedByAppMic || !getHubPrefs().voiceWakeEnabled) return 'off'
+  if (processingWakeCmd) return 'processing'
+  if (smsFlow) return smsFlow.stage
+  if (Date.now() < resultOverlayUntil && resultOverlayText) return 'result'
+  if (liveWakeActive || Date.now() < armedUntil) return 'listening'
+  return 'off'
+}
+
+export function getVoiceWakeOverlayModel(): VoiceWakeOverlayModel {
+  const state = getVoiceWakeOverlayState()
+  return {
+    state,
+    blinkOn: state === 'processing' ? true : blinkOn,
+    contactName: smsFlow?.contact.name ?? '',
+    contactAddress: smsFlow?.contact.address ?? '',
+    draftMessage: smsFlow?.draftMessage ?? '',
+    selectedOption: smsFlow?.selectedOption ?? 0,
+    statusLine:
+      state === 'processing'
+        ? processingLabel || "[I'm listening]"
+        : state === 'result'
+          ? resultOverlayText
+          : '',
+  }
+}
+
+export function isVoiceWakeOverlayVisible(): boolean {
+  return getVoiceWakeOverlayState() !== 'off'
+}
+
+export function cancelVoiceWakeArm(): void {
+  const hadFlow = smsFlow !== null
+  disarmListeningWindow()
+  liveWakeActive = false
+  processingWakeCmd = false
+  processingLabel = ''
+  resultOverlayText = ''
+  resultOverlayUntil = 0
+  smsFlow = null
+  stopSmsExpiryTimer()
+  stopBlinkLoop()
+  resetAudioBufferState()
+  if (hadFlow) {
+    showResultOverlay('[✕ Cancelled]', 1400)
+  } else {
+    emit()
+  }
+}
+
+export function moveVoiceWakeOption(delta: -1 | 1): void {
+  if (!smsFlow) return
+  if (smsFlow.stage !== 'confirm-contact' && smsFlow.stage !== 'confirm-message') return
+  const now = Date.now()
+  if (now - lastOptionMoveMs < OPTION_MOVE_DEBOUNCE_MS) return
+  // Hard stops at 0 (Yes/Send) and 2 (Cancel) — never wrap around
+  const next = Math.max(0, Math.min(2, smsFlow.selectedOption + delta)) as 0 | 1 | 2
+  if (next === smsFlow.selectedOption) return
+  lastOptionMoveMs = now
+  smsFlow.selectedOption = next
+  smsFlow.expiresAt = now + CONFIRM_TIMEOUT_MS
+  emit()
+}
+
+export async function selectVoiceWakeOption(): Promise<void> {
+  if (!smsFlow) return
+  const flow = smsFlow
+  if (flow.stage === 'confirm-contact') {
+    if (flow.selectedOption === 0) {
+      flow.stage = 'dictate-message'
+      flow.draftMessage = ''
+      flow.selectedOption = 0
+      flow.expiresAt = Date.now() + DICTATE_TIMEOUT_MS
+      resetAudioBufferState()
+      startBlinkLoopImmediate()
+    } else if (flow.selectedOption === 1) {
+      smsFlow = null
+      stopSmsExpiryTimer()
+      resetAudioBufferState()
+      armListeningWindow(ARMED_WINDOW_MS)
+    } else {
+      clearSmsFlow('[✕ Cancelled]')
+    }
+    return
+  }
+
+  if (flow.stage === 'confirm-message') {
+    if (flow.selectedOption === 0) {
+      await executeConfirmedSms(flow.contact, flow.draftMessage)
+    } else if (flow.selectedOption === 1) {
+      flow.stage = 'dictate-message'
+      flow.draftMessage = ''
+      flow.selectedOption = 0
+      flow.expiresAt = Date.now() + DICTATE_TIMEOUT_MS
+      resetAudioBufferState()
+      startBlinkLoopImmediate()
+    } else {
+      clearSmsFlow('[✕ Cancelled]')
+    }
+  }
+}
+
+async function executeConfirmedSms(contact: ContactEntry, body: string): Promise<void> {
+  smsFlow = null
+  stopSmsExpiryTimer()
+  stopBlinkLoop()
+  resetAudioBufferState()
+  processingWakeCmd = true
+  processingLabel = `[Sending to ${contact.name.slice(0, 14)}...]`
+  emit()
+  try {
+    await sendSmsReply(contact.address, body, contact.name)
+    processingWakeCmd = false
+    processingLabel = ''
+    showResultOverlay(`[✓ Sent to ${contact.name.slice(0, 18)}]`, 2000)
+  } catch (err) {
+    console.error('[voiceWake] sendSmsReply failed:', err)
+    processingWakeCmd = false
+    processingLabel = ''
+    showResultOverlay('[✕ Send failed]', 2200)
+  }
+}
+
+export function getVoiceWakeHudBanner(): string {
+  if (Date.now() < hudBannerUntil && hudBanner) {
+    return hudBanner
+  }
+  return ''
+}
+
+export function getVoiceWakeStatus(): VoiceWakeStatus {
+  return {
+    enabled: getHubPrefs().voiceWakeEnabled,
+    listening: isBackgroundMicRunning(),
+    packetsReceived: getBackgroundMicPacketCount(),
+    pausedByAppMic,
+    armed: liveWakeActive || Date.now() < armedUntil || smsFlow !== null,
+    transcribing,
+    micError,
+    lastHeard,
+    lastCommand,
+    lastAt,
+  }
+}
+
+export function isTtsEchoGateActive(): boolean {
+  return ttsEchoGateActive || Date.now() < ttsEchoGateUntil
+}
+
+export function setTtsEchoGate(active: boolean, tailMs = 450): void {
+  if (active) {
+    ttsEchoGateActive = true
+    ttsEchoGateUntil = Date.now() + 25_000
+    inSpeech = false
+    queuedFinalPcm = null
+  } else {
+    ttsEchoGateActive = false
+    ttsEchoGateUntil = tailMs > 0 ? Date.now() + tailMs : 0
+    inSpeech = false
+    queuedFinalPcm = null
+  }
+  emit()
+}
+
+export function setVoiceWakePaused(paused: boolean): void {
+  if (pausedByAppMic === paused) return
+  pausedByAppMic = paused
+  if (paused) {
+    inSpeech = false
+    liveWakeActive = false
+    processingWakeCmd = false
+    processingLabel = ''
+    stopBlinkLoop()
+  }
+  emit()
+}
+
+function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
+  const earliestAvailable = Math.max(0, totalWritten - RING_LEN)
+  const s = Math.max(earliestAvailable, startAbs)
+  const count = endAbs - s
+  if (count < MIN_UTTERANCE_SAMPLES) return null
+  const out = new Int16Array(count)
+  for (let i = 0; i < count; i++) {
+    out[i] = ringBuf[(s + i) % RING_LEN]!
+  }
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+}
+
+const WAKE_WORD_RE =
+  /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
+const DIRECT_VERB_WAKE_RE =
+  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|ask|grok|o3|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing)\b.*)$/i
+const LOOSE_ARMED_STRIP_RE =
+  /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo)[\s,.:;]*)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
+
+function selectLanguage(target: CopilotLang): void {
+  for (let i = 0; i < 4; i++) {
+    if (getCopilotLang() === target) break
+    cycleCopilotLang()
+  }
+}
+
+function resolveContactTarget(rawRest: string): { contact: ContactEntry | null; whoRaw: string } {
+  const trimmed = rawRest
+    .replace(/^my\s+/i, '')
+    .replace(/\s+(?:saying|that)[\s,:-]+.*$/i, '')
+    .trim()
+  if (!trimmed) return { contact: null, whoRaw: '' }
+
+  const exactWhole = findContactByVoiceQuery(trimmed)
+  const words = trimmed.split(/\s+/).filter(Boolean)
+  if (exactWhole && words.length <= 3) {
+    return { contact: exactWhole, whoRaw: trimmed }
+  }
+
+  for (const n of [3, 2, 1]) {
+    if (words.length >= n) {
+      const cand = words.slice(0, n).join(' ')
+      const hit = findContactByVoiceQuery(cand)
+      if (hit) return { contact: hit, whoRaw: cand }
+    }
+  }
+  return { contact: null, whoRaw: words.slice(0, Math.min(2, words.length)).join(' ') }
+}
+
+function isCancelUtterance(low: string): boolean {
+  return (
+    low.length <= 42 &&
+    /^(?:cancel|never\s*mind|stop|abort|forget\s+it|discard|delete\s+it|don'?t\s+send|exit|close|dismiss)(?:\b.*)?$/i.test(
+      low
+    )
+  )
+}
+
+function isRetryUtterance(low: string): boolean {
+  return (
+    /^(?:no|nope|nah|wrong|retry|redo|try\s+again|change\s+it|start\s+over)\b/i.test(low) ||
+    /\b(?:try\s+again|not\s+what\s+i\s+said|wrong\s+person|wrong\s+contact|not\s+him|not\s+her|re-?record|change\s+(?:the\s+)?message)\b/i.test(
+      low
+    )
+  )
+}
+
+function isWrongPersonUtterance(low: string): boolean {
+  return /\b(?:wrong\s+person|wrong\s+contact|not\s+him|not\s+her|someone\s+else)\b/i.test(low)
+}
+
+function isConfirmRecipientUtterance(low: string): boolean {
+  if (/\b(?:no|nope|nah|not|don'?t|wrong|cancel|retry|stop|never|redo)\b/i.test(low)) return false
+  const words = low.split(/\s+/).filter(Boolean)
+  if (words.length === 0 || words.length > 5) return false
+  return /^(?:yes|yeah|yep|yup|correct|right|confirm|confirmed|affirmative|ok|okay|sure|go\s+ahead|that'?s\s+(?:right|him|her|it))\b/i.test(
+    low
+  )
+}
+
+function isConfirmSendUtterance(low: string): boolean {
+  if (/\b(?:no|nope|nah|not|don'?t|wrong|cancel|retry|stop|never|redo)\b/i.test(low)) return false
+  const words = low.split(/\s+/).filter(Boolean)
+  if (words.length === 0 || words.length > 4) return false
+  return /^(?:send|send\s+it|yes|yeah|yep|yup|confirm|confirmed|approve|approved|ok|okay|looks\s+good|that'?s\s+right|go\s+ahead)\b/i.test(
+    low
+  )
+}
+
+async function handleSmsFlowUtterance(rawText: string): Promise<void> {
+  if (!smsFlow) return
+  const clean = rawText.replace(/^[\s,.:;-]+|[\s.!?]+$/g, '').trim()
+  if (!clean) return
+  const low = clean.toLowerCase()
+  const flow = smsFlow
+
+  if (flow.stage === 'confirm-contact') {
+    if (isCancelUtterance(low)) {
+      clearSmsFlow('[✕ Cancelled]')
+      return
+    }
+    if (isRetryUtterance(low)) {
+      smsFlow = null
+      stopSmsExpiryTimer()
+      resetAudioBufferState()
+      armListeningWindow(ARMED_WINDOW_MS)
+      return
+    }
+    if (isConfirmRecipientUtterance(low)) {
+      flow.stage = 'dictate-message'
+      flow.draftMessage = ''
+      flow.selectedOption = 0
+      flow.expiresAt = Date.now() + DICTATE_TIMEOUT_MS
+      resetAudioBufferState()
+      startBlinkLoopImmediate()
+      return
+    }
+    return
+  }
+
+  if (flow.stage === 'dictate-message') {
+    if (isCancelUtterance(low)) {
+      clearSmsFlow('[✕ Cancelled]')
+      return
+    }
+    stopBlinkLoop()
+    flow.draftMessage = clean
+    flow.stage = 'confirm-message'
+    flow.selectedOption = 0
+    flow.expiresAt = Date.now() + CONFIRM_TIMEOUT_MS
+    resetAudioBufferState()
+    emit()
+    return
+  }
+
+  if (flow.stage === 'confirm-message') {
+    if (isCancelUtterance(low)) {
+      clearSmsFlow('[✕ Cancelled]')
+      return
+    }
+    if (isWrongPersonUtterance(low)) {
+      smsFlow = null
+      stopSmsExpiryTimer()
+      resetAudioBufferState()
+      armListeningWindow(ARMED_WINDOW_MS)
+      return
+    }
+    if (isRetryUtterance(low)) {
+      flow.stage = 'dictate-message'
+      flow.draftMessage = ''
+      flow.selectedOption = 0
+      flow.expiresAt = Date.now() + DICTATE_TIMEOUT_MS
+      resetAudioBufferState()
+      startBlinkLoopImmediate()
+      return
+    }
+    if (isConfirmSendUtterance(low)) {
+      await executeConfirmedSms(flow.contact, flow.draftMessage)
+      return
+    }
+  }
+}
+
+async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
+  const clean = rawCmd.replace(/^[\s,.:;-]+|[\s.!?]+$/g, '').trim()
+  if (!clean) return false
+  const low = clean.toLowerCase()
+  lastCommand = clean
+  lastAt = Date.now()
+
+  if (isCancelUtterance(low)) {
+    disarmListeningWindow()
+    emit()
+    return true
+  }
+
+  // Display Off / On & 5-Level Brightness Control
+  if (
+    /^(?:turn\s+(?:the\s+)?(?:display|screen|glasses\s+display)\s+off|turn\s+off\s+(?:the\s+)?(?:display|screen)|display\s+off|screen\s+off|sleep\s+display|blackout)$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'clear-voice-stop' })
+    setDisplayOff(true)
+    return true
+  }
+  if (
+    /^(?:turn\s+(?:the\s+)?(?:display|screen)\s+on|turn\s+on\s+(?:the\s+)?(?:display|screen)|display\s+on|wake\s+(?:up|display|screen))$/.test(
+      low
+    )
+  ) {
+    setDisplayOff(false)
+    return true
+  }
+
+  const lvlWordMap: Record<string, DisplayBrightnessLevel> = {
+    '1': 1, one: 1, '2': 2, two: 2, '3': 3, three: 3, '4': 4, four: 4, '5': 5, five: 5,
+  }
+  const lvlMatch = low.match(
+    /^(?:set\s+|turn\s+|put\s+|change\s+)?(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?(?:\s+to|\s+at)?\s+level\s+(1|2|3|4|5|one|two|three|four|five)$/
+  ) || low.match(/^(?:brightness|display)\s+(1|2|3|4|5|one|two|three|four|five)$/)
+  if (lvlMatch?.[1]) {
+    const target = lvlWordMap[lvlMatch[1]]
+    if (target) {
+      const chk = validateBrightnessForClearVoice(target, getClearVoiceSettings().dimOwnVoice)
+      if (!chk.ok) {
+        showResultOverlay(chk.error || 'You cannot dim any lower with current Clear Voice settings.', 3400)
+      } else {
+        updateHubPrefs({ displayBrightness: target })
+        showResultOverlay(`[☀ Brightness: Level ${target}]`, 1800)
+      }
+      return true
+    }
+  }
+  if (/^(?:dim\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+down|dimmer)$/.test(low)) {
+    const cur = getHubPrefs().displayBrightness
+    const target = Math.max(1, cur - 1) as DisplayBrightnessLevel
+    const chk = validateBrightnessForClearVoice(target, getClearVoiceSettings().dimOwnVoice)
+    if (!chk.ok) {
+      showResultOverlay(chk.error || 'You cannot dim any lower with current Clear Voice settings.', 3400)
+    } else {
+      updateHubPrefs({ displayBrightness: target })
+      showResultOverlay(`[☀ Brightness: Level ${target}]`, 1800)
+    }
+    return true
+  }
+  if (/^(?:brighten\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+up|brighter)$/.test(low)) {
+    const cur = getHubPrefs().displayBrightness
+    const target = Math.min(5, cur + 1) as DisplayBrightnessLevel
+    updateHubPrefs({ displayBrightness: target })
+    showResultOverlay(`[☀ Brightness: Level ${target}]`, 1800)
+    return true
+  }
+
+  // Clear Voice hands-free launch & stop
+  if (
+    /^(?:run|start|open|launch|enable|begin|turn\s+on|show|go\s+to)\s+(?:the\s+)?(?:clear\s*voice|live\s+captions?|captions?|hearing\s*assist)$/.test(
+      low
+    ) ||
+    /^(?:clear\s*voice|live\s+captions?|hearing\s*assist)$/.test(low)
+  ) {
+    glassesBridge?.({ screen: 'clear-voice-start' })
+    return true
+  }
+  if (
+    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:clear\s*voice|live\s+captions?|captions?|hearing\s*assist)$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'clear-voice-stop' })
+    return true
+  }
+
+  // Language Co-Pilot Conversation Mode hands-free launch & stop (uses currently selected language)
+  if (
+    /^(?:run|start|open|launch|enable|begin|turn\s+on|enter|go\s+to)\s+(?:the\s+)?(?:(?:language\s+)?co-?\s*pilot\s+)?conversation(?:\s+mode)?$/.test(
+      low
+    ) ||
+    /^(?:(?:language\s+)?co-?\s*pilot\s+)?conversation\s+mode$/.test(low)
+  ) {
+    glassesBridge?.({ screen: 'copilot-conv-start' })
+    return true
+  }
+  if (
+    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:(?:language\s+)?co-?\s*pilot\s+)?conversation(?:\s+mode)?$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'copilot-conv-stop' })
+    return true
+  }
+
+  if (/^(?:open|show|pull\s*down)\s+widgets?$/.test(low) || low === 'widgets') {
+    glassesBridge?.({ screen: 'open-widgets' })
+    return true
+  }
+  if (/^(?:close|hide)\s+widgets?$/.test(low)) {
+    glassesBridge?.({ screen: 'close-widgets' })
+    return true
+  }
+  if (
+    /^(?:go\s+(?:to\s+)?(?:the\s+)?home(?:\s+screen)?|back\s+(?:to\s+)?home|home(?:\s+screen)?|take\s+me\s+home|show\s+(?:the\s+)?home(?:\s+screen)?)$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'home' })
+    return true
+  }
+  if (
+    /^(?:(?:go\s+to|open|show|take\s+me\s+to|back\s+to)\s+(?:the\s+)?(?:dashboard|hub)|dashboard|hub|main\s+menu)$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'hub' })
+    return true
+  }
+  if (
+    /^(?:(?:list|show|open|display|view)\s+(?:me\s+)?(?:a\s+list\s+of\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?|give\s+me\s+(?:a\s+list\s+of\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?|what\s+are\s+(?:all\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?|(?:all\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?)?voice\s+commands?(?:\s+list)?$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'voice-commands' })
+    return true
+  }
+
+  // Media controls (in-place)
+  if (/^(?:pause|pause\s+music|pause\s+audio|stop\s+music)$/.test(low)) {
+    void sendMediaAction('play-pause')
+    setHudFlash('[⏸ PAUSE]')
+    return true
+  }
+  if (/^(?:play|play\s+music|resume|resume\s+music)$/.test(low)) {
+    void sendMediaAction('play-pause')
+    setHudFlash('[▶ PLAY]')
+    return true
+  }
+  if (/^(?:next|next\s+track|skip|skip\s+track|next\s+song)$/.test(low)) {
+    void sendMediaAction('next')
+    setHudFlash('[⏭ NEXT TRACK]')
+    return true
+  }
+  if (/^(?:previous|previous\s+track|prev\s+track|last\s+song)$/.test(low)) {
+    void sendMediaAction('prev')
+    setHudFlash('[⏮ PREV TRACK]')
+    return true
+  }
+  if (/^volume\s+up$/.test(low)) {
+    void sendMediaAction('vol-up')
+    setHudFlash('[🔊 VOL +10%]')
+    return true
+  }
+  if (/^volume\s+down$/.test(low)) {
+    void sendMediaAction('vol-down')
+    setHudFlash('[🔉 VOL -10%]')
+    return true
+  }
+
+  // Grok
+  if (/^(?:open|go\s+to|show|take\s+me\s+to)\s+grok$/.test(low) || low === 'grok') {
+    setActiveGrokSessionId(null)
+    void refreshGrokSessions()
+    glassesBridge?.({ screen: 'grok' })
+    return true
+  }
+  const grokAskMatch = clean.match(/^(?:ask\s+grok|grok)[\s,:-]+(.+)$/i)
+  if (grokAskMatch?.[1]) {
+    setActiveGrokSessionId(null)
+    glassesBridge?.({ screen: 'grok' })
+    void askGrok(grokAskMatch[1].trim(), null)
+    return true
+  }
+
+  // iOS calling limitation
+  const callMatch = clean.match(/^(?:call|dial|phone|make\s+a\s+call(?:\s+to)?)\s+(?!alerts?\b)(.+)$/i)
+  if (callMatch?.[1]) {
+    showResultOverlay('[iOS: Use Phone/Siri to call]', 2200)
+    return true
+  }
+
+  // Strict two-step in-place SMS flow
+  const smsRestMatch = clean.match(
+    /^(?:text|message|send\s+(?:a\s+)?(?:text|message)\s+to)\s+(.+)$/i
+  )
+  if (smsRestMatch?.[1] && !/^(?:messages|texts|sms)$/i.test(smsRestMatch[1].trim())) {
+    const { contact, whoRaw } = resolveContactTarget(smsRestMatch[1].trim())
+    if (contact) {
+      stopBlinkLoop()
+      smsFlow = {
+        stage: 'confirm-contact',
+        contact,
+        draftMessage: '',
+        selectedOption: 0,
+        expiresAt: Date.now() + CONFIRM_TIMEOUT_MS,
+      }
+      resetAudioBufferState()
+      ensureSmsExpiryTimer()
+      emit()
+      return true
+    }
+    showResultOverlay(`[✕ No contact "${whoRaw.slice(0, 14)}"]`, 2200)
+    return true
+  }
+
+  // Navigation commands
+  if (/^(?:open|check|show|go\s+to|take\s+me\s+to)\s+(?:my\s+)?(?:messages|text\s+messages|texts|sms)$/.test(low)) {
+    glassesBridge?.({ screen: 'messages' })
+    return true
+  }
+
+  if (/^(?:stop|cancel|end)\s+navigation$/.test(low)) {
+    stopDriveNavigation()
+    glassesBridge?.({ screen: 'nav' })
+    return true
+  }
+  const navMatch = clean.match(/^(?:navigate\s+to|directions\s+to|drive\s+to|take\s+me\s+to)\s+(.+)$/i)
+  if (
+    navMatch?.[1] &&
+    !/^(?:the\s+)?(?:grok|o3|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
+      navMatch[1].trim()
+    )
+  ) {
+    glassesBridge?.({ screen: 'nav' })
+    void startDriveNavigation(navMatch[1].trim())
+    return true
+  }
+  if (/^(?:open|show|go\s+to|take\s+me\s+to)\s+(?:the\s+)?navigation$/.test(low)) {
+    glassesBridge?.({ screen: 'nav' })
+    return true
+  }
+
+  // Calendar (navigation only)
+  if (/^(?:open|check|show|go\s+to|take\s+me\s+to|my)\s+(?:my\s+)?(?:calendar|schedule|agenda)$/.test(low)) {
+    void refreshCalendarAgenda(true)
+    glassesBridge?.({ screen: 'calendar' })
+    return true
+  }
+
+  // Notes (navigation only)
+  if (/^(?:open|show|go\s+to|take\s+me\s+to|my)\s+(?:my\s+)?notes?$/.test(low)) {
+    glassesBridge?.({ screen: 'notes' })
+    return true
+  }
+
+  // Crypto
+  if (/^(?:open|check|show|go\s+to|take\s+me\s+to)\s+(?:my\s+)?(?:crypto|bitcoin|portfolio)$/.test(low)) {
+    void refreshCryptoPrices()
+    glassesBridge?.({ screen: 'crypto' })
+    return true
+  }
+
+  // Email
+  if (/^(?:open|check|show|go\s+to|take\s+me\s+to)\s+(?:my\s+)?(?:email|inbox|mail)$/.test(low)) {
+    void loadEmailAccounts()
+    glassesBridge?.({ screen: 'email' })
+    return true
+  }
+
+  // Calls (read-only Call Alerts)
+  if (/^(?:open|check|show|go\s+to|take\s+me\s+to)\s+(?:my\s+)?(?:calls|call\s+alerts|missed\s+calls|call\s+log)$/.test(low)) {
+    glassesBridge?.({ screen: 'calls' })
+    return true
+  }
+
+  // Language Co-Pilot / Translate
+  const transMatch = clean.match(
+    /^translate(?:\s+(?:to|into)\s+(spanish|russian|mandarin|chinese))?[\s,:-]+(.+)$/i
+  )
+  if (transMatch?.[2]) {
+    const langWord = (transMatch[1] || '').toLowerCase()
+    if (langWord === 'russian') selectLanguage('ru')
+    else if (langWord === 'mandarin' || langWord === 'chinese') selectLanguage('zh')
+    else if (langWord === 'spanish') selectLanguage('es')
+    glassesBridge?.({ screen: 'spanish' })
+    void translateSpanish('say', transMatch[2].trim())
+    return true
+  }
+  if (
+    /^(?:open|show|go\s+to|take\s+me\s+to)\s+(?:the\s+)?(?:translator|language|language\s+co-?pilot|spanish|russian|mandarin)$/.test(
+      low
+    )
+  ) {
+    if (low.includes('russian')) selectLanguage('ru')
+    else if (low.includes('mandarin')) selectLanguage('zh')
+    else if (low.includes('spanish')) selectLanguage('es')
+    glassesBridge?.({ screen: 'spanish' })
+    return true
+  }
+
+  // O3
+  if (/^(?:open|show|go\s+to|take\s+me\s+to)\s+o3$/.test(low) || low === 'o3') {
+    setO3Cursor(0)
+    glassesBridge?.({ screen: 'o3' })
+    return true
+  }
+  const o3AskMatch = clean.match(/^(?:ask\s+o3|o3)[\s,:-]+(.+)$/i)
+  if (o3AskMatch?.[1]) {
+    setO3Cursor(0)
+    glassesBridge?.({ screen: 'o3' })
+    void askO3(o3AskMatch[1].trim(), 'glasses')
+    return true
+  }
+
+  return false
+}
+
+async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
+  if (pausedByAppMic || isTtsEchoGateActive() || isGlassesMicActive()) return
+  if (transcribing) {
+    queuedFinalPcm = pcm
+    return
+  }
+  transcribing = true
+  const inSmsFlow = smsFlow !== null
+  const wasArmedAtStart = !inSmsFlow && Date.now() < armedUntil
+  if (wasArmedAtStart) {
+    processingWakeCmd = true
+    processingLabel = '[Working...]'
+    emit()
+  }
+
+  try {
+    const rawText = await transcribeWakeAudio(pcm)
+    if (!rawText || rawText.length < 2) return
+    if (/^(\[.*\]|\(.*\)|thank you\.?|thanks for watching\.?|you\.?)$/i.test(rawText)) return
+    lastHeard = rawText
+    emit()
+
+    if (smsFlow) {
+      await handleSmsFlowUtterance(rawText)
+      return
+    }
+
+    const wasArmed = Date.now() < armedUntil
+    const strictMatch = rawText.match(WAKE_WORD_RE) || rawText.match(DIRECT_VERB_WAKE_RE)
+    if (strictMatch) {
+      setDisplayOff(false)
+      const remainder = (strictMatch[1] || '').trim()
+      if (remainder.length >= 2) {
+        disarmListeningWindow()
+        liveWakeActive = false
+        processingWakeCmd = false
+        processingLabel = ''
+        const handled = await routeOm3gaCommand(remainder)
+        if (handled) {
+          queuedFinalPcm = null
+          inSpeech = false
+          emit()
+        } else {
+          // Heard wake word but unclear command: stay armed for immediate follow-up
+          armListeningWindow(ARMED_WINDOW_MS)
+        }
+      } else {
+        queuedFinalPcm = null
+        liveWakeActive = false
+        processingWakeCmd = false
+        processingLabel = ''
+        armListeningWindow(ARMED_WINDOW_MS)
+      }
+      return
+    }
+
+    if (wasArmed) {
+      const stripped = rawText.match(LOOSE_ARMED_STRIP_RE)?.[1]?.trim()
+      const cmd = stripped || rawText
+      if (cmd.length >= 2) {
+        const handled = await routeOm3gaCommand(cmd)
+        if (handled) {
+          disarmListeningWindow()
+          liveWakeActive = false
+          processingWakeCmd = false
+          processingLabel = ''
+          queuedFinalPcm = null
+          inSpeech = false
+          emit()
+        } else {
+          // Stay blinking until a real command or cancel arrives
+          processingWakeCmd = false
+          processingLabel = ''
+          armListeningWindow(ARMED_WINDOW_MS)
+        }
+      }
+    }
+  } finally {
+    transcribing = false
+    processingWakeCmd = false
+    processingLabel = ''
+    liveWakeActive = false
+    if (shouldBlinkNow() && !blinkTimer) {
+      scheduleNextBlink()
+    }
+    emit()
+    if (queuedFinalPcm) {
+      const next = queuedFinalPcm
+      queuedFinalPcm = null
+      void processUtterancePcm(next)
+    }
+  }
+}
+
+function onG2PcmChunk(u8: Uint8Array): void {
+  if (isTtsEchoGateActive()) {
+    inSpeech = false
+    return
+  }
+  if (!getHubPrefs().voiceWakeEnabled || pausedByAppMic || isGlassesMicActive()) {
+    inSpeech = false
+    return
+  }
+  const sampleCount = Math.floor(u8.byteLength / 2)
+  if (sampleCount <= 0) return
+
+  const dv = new DataView(u8.buffer, u8.byteOffset, sampleCount * 2)
+  let sumSq = 0
+  for (let i = 0; i < sampleCount; i++) {
+    const s16 = dv.getInt16(i * 2, true)
+    ringBuf[totalWritten % RING_LEN] = s16
+    totalWritten++
+    const norm = s16 / 32768
+    sumSq += norm * norm
+  }
+  const rms = Math.sqrt(sumSq / sampleCount)
+  const now = Date.now()
+  const thresh = Math.min(0.28, Math.max(0.006, noiseFloor * 1.85))
+
+  const isDictating = smsFlow?.stage === 'dictate-message'
+  const isConfirming =
+    smsFlow?.stage === 'confirm-contact' || smsFlow?.stage === 'confirm-message'
+  const maxSamples = isDictating ? MAX_DICTATE_SAMPLES : MAX_WAKE_SAMPLES
+  const silenceHoldMs = isDictating
+    ? SILENCE_DICTATE_MS
+    : isConfirming
+      ? SILENCE_CONFIRM_MS
+      : SILENCE_WAKE_MS
+
+  if (rms > thresh) {
+    noiseFloor = noiseFloor * 0.985 + rms * 0.015
+    if (!inSpeech) {
+      inSpeech = true
+      speechStartSample = Math.max(0, totalWritten - PRE_ROLL_SAMPLES)
+    }
+    lastVoiceMs = now
+    if (now < armedUntil) {
+      armedUntil = Math.max(armedUntil, now + 10000)
+    }
+    if (smsFlow) {
+      smsFlow.expiresAt = Math.max(smsFlow.expiresAt, now + 4500)
+    }
+    if (totalWritten - speechStartSample >= maxSamples) {
+      const pcm = extractRingSlice(speechStartSample, totalWritten)
+      speechStartSample = Math.max(0, totalWritten - OVERLAP_SAMPLES)
+      noiseFloor = noiseFloor * 0.65 + rms * 0.35
+      if (pcm) void processUtterancePcm(pcm)
+    }
+  } else {
+    noiseFloor = noiseFloor * 0.93 + rms * 0.07
+    if (inSpeech && now - lastVoiceMs >= silenceHoldMs) {
+      inSpeech = false
+      const pcm = extractRingSlice(speechStartSample, totalWritten)
+      if (pcm) void processUtterancePcm(pcm)
+    }
+  }
+}
+
+async function syncWakeTap(): Promise<void> {
+  const on = getHubPrefs().voiceWakeEnabled
+  if (on) {
+    micError = ''
+    const ok = await setBackgroundAudioTap(onG2PcmChunk)
+    if (!ok) {
+      micError = 'Waiting for G2 glasses BLE audio bridge...'
+    }
+    emit()
+  } else {
+    inSpeech = false
+    liveWakeActive = false
+    processingWakeCmd = false
+    processingLabel = ''
+    disarmListeningWindow()
+    smsFlow = null
+    stopSmsExpiryTimer()
+    stopBlinkLoop()
+    resultOverlayText = ''
+    resultOverlayUntil = 0
+    micError = ''
+    await setBackgroundAudioTap(null)
+    emit()
+  }
+}
+
+export async function toggleVoiceWakeFromUi(): Promise<void> {
+  const next = !getHubPrefs().voiceWakeEnabled
+  updateHubPrefs({ voiceWakeEnabled: next })
+  await syncWakeTap()
+}
+
+export function startVoiceWakeEngine(): () => void {
+  if (!engineBooted) {
+    engineBooted = true
+    setTimeout(() => {
+      if (getHubPrefs().voiceWakeEnabled) void syncWakeTap()
+    }, 1200)
+    keepAliveTimer = setInterval(() => {
+      if (getHubPrefs().voiceWakeEnabled && !isBackgroundMicRunning() && !isGlassesMicActive()) {
+        void syncWakeTap()
+      } else {
+        emit()
+      }
+    }, 4000)
+    subscribeHubConfig(() => {
+      void syncWakeTap()
+    })
+  }
+  return () => {
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer)
+      keepAliveTimer = null
+    }
+    clearArmedTimer()
+    stopSmsExpiryTimer()
+    stopBlinkLoop()
+  }
+}

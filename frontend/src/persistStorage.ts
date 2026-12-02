@@ -1,0 +1,191 @@
+import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
+import { store } from './store'
+
+type HydrateCallback = (raw: string) => void
+
+const cache = new Map<string, string>()
+const watchers = new Map<string, Set<HydrateCallback>>()
+const dirtyKeys = new Set<string>()
+let serverHydrated = false
+let started = false
+
+let resolveBarrier: (() => void) | null = null
+const hydrationBarrier = new Promise<void>((r) => {
+  resolveBarrier = r
+})
+
+async function getBridgeFast() {
+  try {
+    return await Promise.race([
+      waitForEvenAppBridge(),
+      new Promise<null>((r) => setTimeout(() => r(null), 2500)),
+    ])
+  } catch {
+    return null
+  }
+}
+
+function backendAuth(): { baseUrl: string; headers: Record<string, string> } | null {
+  const { backendUrl, token } = store.getState()
+  const baseUrl = (backendUrl || '').replace(/\/+$/, '')
+  if (!baseUrl) return null
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  return { baseUrl, headers }
+}
+
+function isTriviallyEmpty(val: string | undefined | null): boolean {
+  if (!val) return true
+  const t = val.trim()
+  return t === '' || t === '[]' || t === '{}'
+}
+
+async function pushToServer(prefsObj: Record<string, string>): Promise<void> {
+  const cfg = backendAuth()
+  if (!cfg || Object.keys(prefsObj).length === 0) return
+  try {
+    await fetch(`${cfg.baseUrl}/api/ui-prefs`, {
+      method: 'POST',
+      headers: cfg.headers,
+      body: JSON.stringify({ prefs: prefsObj }),
+    })
+  } catch {}
+}
+
+export function waitForPersistenceHydration(): Promise<void> {
+  ensureHydrationStarted()
+  return hydrationBarrier
+}
+
+export function readPersistedSync(key: string): string | null {
+  if (cache.has(key)) return cache.get(key)!
+  try {
+    const v = window.localStorage.getItem(key)
+    if (v != null && v !== '') {
+      cache.set(key, v)
+      return v
+    }
+  } catch {}
+  return null
+}
+
+export function writePersisted(key: string, value: string): void {
+  cache.set(key, value)
+  dirtyKeys.add(key)
+
+  try { window.localStorage.setItem(key, value) } catch {}
+
+  void (async () => {
+    const bridge = await getBridgeFast()
+    if (bridge) {
+      try { await bridge.setLocalStorage(key, value) } catch {}
+    }
+  })()
+
+  void pushToServer({ [key]: value })
+}
+
+export function registerPersistedKey(key: string, onHydrate: HydrateCallback): () => void {
+  let set = watchers.get(key)
+  if (!set) {
+    set = new Set()
+    watchers.set(key, set)
+  }
+  set.add(onHydrate)
+
+  const existing = cache.get(key)
+  if (existing != null && existing !== '') {
+    onHydrate(existing)
+  }
+
+  ensureHydrationStarted()
+  void hydrateSingleFromBridge(key)
+
+  return () => {
+    set?.delete(onHydrate)
+  }
+}
+
+async function hydrateSingleFromBridge(key: string): Promise<void> {
+  if (dirtyKeys.has(key)) return
+  const bridge = await getBridgeFast()
+  if (!bridge) return
+  try {
+    const val = await bridge.getLocalStorage(key)
+    if (typeof val === 'string' && val.trim() !== '' && !dirtyKeys.has(key)) {
+      const prev = cache.get(key)
+      if (isTriviallyEmpty(val) && !isTriviallyEmpty(prev)) return
+      if (val !== prev) {
+        cache.set(key, val)
+        try { window.localStorage.setItem(key, val) } catch {}
+        watchers.get(key)?.forEach((cb) => cb(val))
+      }
+    }
+  } catch {}
+}
+
+async function hydrateFromServerIfAvailable(): Promise<void> {
+  const cfg = backendAuth()
+  if (!cfg || serverHydrated) return
+  try {
+    const res = await fetch(`${cfg.baseUrl}/api/ui-prefs`, { headers: cfg.headers })
+    if (!res.ok) return
+    const data = await res.json()
+    const serverPrefs = (data?.prefs ?? {}) as Record<string, string>
+    serverHydrated = true
+
+    const bridge = await getBridgeFast()
+    const toPushBack: Record<string, string> = {}
+
+    for (const key of watchers.keys()) {
+      if (dirtyKeys.has(key)) {
+        const localVal = cache.get(key)
+        if (localVal && !isTriviallyEmpty(localVal)) toPushBack[key] = localVal
+        continue
+      }
+      const srvVal = serverPrefs[key]
+      const curVal = cache.get(key)
+
+      if (typeof srvVal === 'string' && !isTriviallyEmpty(srvVal)) {
+        if (isTriviallyEmpty(curVal)) {
+          cache.set(key, srvVal)
+          try { window.localStorage.setItem(key, srvVal) } catch {}
+          if (bridge) {
+            try { await bridge.setLocalStorage(key, srvVal) } catch {}
+          }
+          watchers.get(key)?.forEach((cb) => cb(srvVal))
+        } else if (curVal && curVal !== srvVal) {
+          toPushBack[key] = curVal
+        }
+      } else if (curVal && !isTriviallyEmpty(curVal)) {
+        toPushBack[key] = curVal
+      }
+    }
+
+    if (Object.keys(toPushBack).length > 0) {
+      void pushToServer(toPushBack)
+    }
+  } catch {}
+}
+
+function ensureHydrationStarted(): void {
+  if (started) return
+  started = true
+
+  void (async () => {
+    const bridge = await getBridgeFast()
+    if (bridge) {
+      for (const key of watchers.keys()) {
+        await hydrateSingleFromBridge(key)
+      }
+    }
+    await hydrateFromServerIfAvailable()
+    resolveBarrier?.()
+  })()
+
+  store.subscribe(() => {
+    if (!serverHydrated && store.getState().backendUrl) {
+      void hydrateFromServerIfAvailable()
+    }
+  })
+}

@@ -52,3 +52,20 @@ html, body {
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+/* === OM3GA HIGH-CONTRAST PHONE CARD OVERRIDES === */
+:root {
+  --color-text: #0f0f0f !important;
+  --color-text-dim: #242424 !important;
+  --color-text-muted: #333333 !important;
+}
+
+.bg-black\/20 {
+  background-color: rgba(0, 0, 0, 0.08) !important;
+  border-color: rgba(0, 0, 0, 0.18) !important;
+}
+
+.border-white\/10,
+.border-white\/15 {
+  border-color: rgba(0, 0, 0, 0.16) !important;
+}
