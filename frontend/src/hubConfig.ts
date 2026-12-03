@@ -736,7 +736,7 @@ export function startHubAuxEngines(): () => void {
 }
 
 export function buildAiInstallerPrompt(): string {
-  return `You are my personal, step-by-step setup assistant for OM3GA Hub on Even Realities G2 smart glasses (official docs & support: https://om3ga.ai | support@om3ga.ai).
+  return `You are my personal, step-by-step setup assistant for OM3GA Hub on Even Realities G2 smart glasses (GitHub: https://github.com/mind-of-om3ga/om3ga-hub-g2 | Full AI Guide: https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/OM3GA_HUB_AI_GUIDE.txt | Support: https://om3ga.ai).
 
 CRITICAL RULES FOR YOU (THE AI):
 1. Assume I am NOT a professional coder. Explain every step simply, give me ONE command or action at a time, and wait for me to say "done" or paste any error before moving on.

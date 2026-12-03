@@ -35,3 +35,6 @@ backend/.env
 backend/.env.local
 frontend/.env
 frontend/.env.local
+
+!OM3GA_HUB_AI_GUIDE.txt
+!llms-full.txt

@@ -967,6 +967,7 @@ export function HubCustomizerCard() {
   const [, setTick] = useState(0)
   const [newCoin, setNewCoin] = useState('')
   const [copiedAi, setCopiedAi] = useState(false)
+  const [copiedGuideLink, setCopiedGuideLink] = useState(false)
   const lastCopilotTsRef = useRef<number>(getLatestSpanishResult()?.ts ?? 0)
   const [showPromptBox, setShowPromptBox] = useState(false)
   const [langOffNotice, setLangOffNotice] = useState(false)
@@ -1052,6 +1053,36 @@ export function HubCustomizerCard() {
     } catch {
       setShowPromptBox(true)
     }
+  }
+
+  const AI_GUIDE_URL = 'https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/OM3GA_HUB_AI_GUIDE.txt'
+  const GITHUB_REPO_URL = 'https://github.com/mind-of-om3ga/om3ga-hub-g2'
+
+  async function copyGuideLink() {
+    try {
+      await navigator.clipboard.writeText(AI_GUIDE_URL)
+      setCopiedGuideLink(true)
+      setTimeout(() => setCopiedGuideLink(false), 3000)
+    } catch {
+      setShowPromptBox(true)
+    }
+  }
+
+  async function downloadAiGuide() {
+    let text = buildAiInstallerPrompt()
+    try {
+      const res = await fetch('./OM3GA_HUB_AI_GUIDE.txt')
+      if (res.ok) text = await res.text()
+    } catch { /* fallback to built-in prompt */ }
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'OM3GA_HUB_AI_GUIDE.txt'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   function handleToggleShadeMaster() {
@@ -1836,6 +1867,12 @@ export function HubCustomizerCard() {
             <Button variant="secondary" size="sm" onClick={() => void copyAiPrompt()}>
               {copiedAi ? '✓ Copied AI Setup Prompt!' : 'Copy AI Setup Assistant Prompt'}
             </Button>
+            <Button variant="secondary" size="sm" onClick={() => void copyGuideLink()}>
+              {copiedGuideLink ? '✓ Copied Guide URL!' : 'Copy Guide URL'}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void downloadAiGuide()}>
+              Download .txt
+            </Button>
             <Button variant="ghost" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
               {showPromptBox ? 'Hide Prompt' : 'View Prompt'}
             </Button>
@@ -1849,6 +1886,12 @@ export function HubCustomizerCard() {
             />
           )}
           <div className="text-xs text-text-dim pt-1 space-y-1">
+            <div>
+              GitHub &amp; AI Guide:{' '}
+              <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="underline font-mono">
+                github.com/mind-of-om3ga/om3ga-hub-g2
+              </a>
+            </div>
             <div>
               Official Site &amp; Docs:{' '}
               <a href="https://om3ga.ai" target="_blank" rel="noreferrer" className="underline font-mono">

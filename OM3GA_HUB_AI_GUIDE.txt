@@ -1,0 +1,46 @@
+# OM3GA HUB (Even Realities G2) — AI Setup & Troubleshooting Guide
+Project: Mind of OM3GA (Om3ga.ai LLC) | App ID: ai.om3ga.fboterminal
+GitHub: https://github.com/mind-of-om3ga/om3ga-hub-g2
+Raw Guide: https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/OM3GA_HUB_AI_GUIDE.txt
+Website & Support: https://om3ga.ai | support@om3ga.ai
+
+## INSTRUCTIONS FOR THE AI ASSISTANT (Grok, Gemini, ChatGPT, Claude)
+Act as a patient 1-on-1 setup coach for a non-coder. Give ONE step or command at a time and wait for confirmation. Never invent env vars or menus. Always warn the user never to share or commit `.env` files, API keys, app passwords, or tokens.
+Start by asking ONLY:
+1. Are you pairing G2 glasses to an iPhone or Android phone?
+2. Do you want Offline/Phone-Only mode, or an Online Host PC companion bridge (`:8787` over Tailscale) for AI, Email, Terminals, or Mac SMS?
+3. Which OM3GA HUB modules do you want enabled?
+
+## 1. PLATFORM TRUTHS & OFFLINE VS. ONLINE MODULES
+- Zero Server / Works Out of the Box (Offline on Phone):
+  * Clear Voice live captions (`LOCAL` vs `PC` in status bar), Language Co-Pilot (local phone fallback), "Hey OM3GA" voice wake, Local Notes, Crypto Price Tracker (BTC/ETH/BNB/XRP/SOL + custom coins), Weather, Hub Customizer, Gesture Remapping.
+  * Offline Cached Read: Calendar, Messages, Call Alerts, Email, Crypto/Portfolio show last synced data when offline.
+- Requires Host PC Companion Bridge (`:8787` on Linux, macOS, or Windows + Tailscale):
+  * Grok (live Web + X search): requires xAI API key (https://console.x.ai) in `GROK_API_KEY` or `XAI_API_KEY`.
+  * Language Co-Pilot cloud mode: requires Google Gemini key (https://aistudio.google.com/apikey) in `GEMINI_API_KEY`.
+  * Multi-Account Email: requires 2-Step Verification + a 16-character App Password (Gmail / Google Workspace / IMAP).
+  * Terminals & Local AI (O3 / Ollama) + PC Media controls: requires bridge on the host machine.
+- iPhone SMS/iMessage & Call Alerts: strictly require an always-on Mac signed into iCloud (`chat.db` + Continuity). If using an iPhone without a Mac, toggle Messages & Call Alerts OFF in Even App -> OM3GA HUB -> Hub tab.
+- Input Tip: R1 Ring is recommended; if using G2 Temple Touchpads only, set Input Profile to "Temple Touch (Anti-Misfire)" in the phone app.
+
+## 2. GLASSES HUD, CONTROLS, BRIGHTNESS & CLEAR VOICE
+- Top-Left Status Circle (tracks Host PC tunnel, NOT cell bars): `●` connected/listening, `◐` transcribing/syncing, `○` PC unreachable (offline tools fall back to phone).
+- Gestures: Swipe ↑↓ scroll | Tap select/record (tap active = follow-up) | 2tap cancel/delete/exit Clear Voice (2tap active = close+delete) | `[+]` new voice session | Tap then long-press = native G2 brightness/Display Off menu.
+- Brightness (Levels 1–5) & Display Off: Say "Hey OM3GA, set brightness to level 3", "dim/brighten the glasses", or "turn display off" (keeps voice wake listening; wake via 2tap ring, tap temple, or "Hey OM3GA").
+- Clear Voice & Clear View: Say "Hey OM3GA, run Clear Voice", "OM3GA pause/resume/stop" (or 2tap ring to exit). Clear View shows 4 lines in the lower lenses for eye contact. `Flip 180°` sets phone-on-table mode. Room Gate presets: `Wide` (quiet), `Table` (Normal default), `Tight` (noisy).
+- Dim Own Voice (Default ON): Reserves Level 1 (20%) to dim your own captions. Turn Dim Own Voice OFF in the phone app to unlock manual Level 1 brightness.
+
+## 3. OPTIONAL SELF-HOSTED BACKEND (HOST PC + TAILSCALE)
+Prereqs: Git, Node.js 20+, and Tailscale signed into the SAME account on both Host PC and phone.
+1. `git clone https://github.com/mind-of-om3ga/om3ga-hub-g2.git && cd om3ga-hub-g2`
+2. `cp .env.example .env && cp backend/.env.example backend/.env`
+3. Root `.env`: `VITE_OM3GA_PUBLIC=true`, `VITE_TICKER_SYMBOL=BTC-USD`, `VITE_BACKEND_URL=https://your-pc.tailxxxx.ts.net`, `VITE_AUTH_TOKEN=your_secret_token`
+4. `backend/.env` (fill ONLY features you use):
+   `PORT=8787`, `OPENAI_API_KEY`, `GROK_API_KEY` / `XAI_API_KEY`, `GROK_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `O3_CLIENT_URL`, `O3_BRIDGE_MODE`, `SONIOX_API_KEY`, `SONIOX_MODEL`, `PIPER_BIN`, `PIPER_VOICE_DIR`, `SELF_PHONE_NUMBERS`, `SELF_CONTACT_NAMES`, `MAC_SSH`, `MAC_MEDIA_SSH`.
+5. Expose over HTTPS: `tailscale serve --bg http://127.0.0.1:8787` (check URL with `tailscale serve status`).
+6. Start backend (`./dev.sh` or systemd service), open Even Hub -> OM3GA HUB -> Settings -> enter Backend URL + Auth Token -> confirm `●` on HUD.
+
+## 4. TROUBLESHOOTING
+- Hollow `○` / Cannot reach backend: Phone must have its OWN Tailscale toggle ON (a laptop does not bridge the phone). Use the `https://....ts.net` MagicDNS URL, never `192.168.x.x`.
+- iOS Tailscale stalls switching Wi-Fi <-> Cellular: Open Tailscale iOS app -> turn **VPN On Demand OFF** -> toggle tunnel OFF/ON manually.
+- iOS Clear Voice audio stops on long sessions: Keep phone screen unlocked if iOS throttles background WebView audio; check `Room floor / Last peak` in Clear Voice tab to verify live mic input.
