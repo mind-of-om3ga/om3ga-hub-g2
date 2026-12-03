@@ -2,10 +2,20 @@ import { useEffect, useState } from 'react'
 import { Badge, Button, Input, StatusDot, Divider, Kbd } from 'even-toolkit/web'
 import { storageGet, storageSet, storageRemove } from 'even-toolkit/storage'
 import { store, useAppState } from '../store'
+import { OM3GA_CONFIG } from '../om3gaConfig'
 import { bootstrap, checkHealth, deleteSession } from '../api'
 
 const LS_URL = 'cc-g2.backendUrl'
 const LS_TOK = 'cc-g2.token'
+
+const DEMO_TERMINAL_LINES = [
+  '$ claude "audit G2 glasses nav latency"',
+  '● Reading src/glass/screens/main.ts…',
+  '● Profiling frame flush interval (18ms)',
+  '✓ Fixed stale queue retry in audio.ts',
+  '✓ Running npx tsc -b … 0 errors',
+  '● Ready for voice follow-up on glasses',
+]
 
 async function safeGet(key: string): Promise<string> {
   try { return await storageGet<string>(key, '') }
@@ -22,6 +32,15 @@ function maskToken(tok: string | null): string {
   if (!tok) return ''
   if (tok.length <= 10) return tok
   return tok.slice(0, 4) + '…' + tok.slice(-4)
+}
+
+function shortHost(url: string | null): string {
+  if (!url) return ''
+  try {
+    return new URL(url).host
+  } catch {
+    return url.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+  }
 }
 
 function timeAgo(ts: number): string {
@@ -78,8 +97,6 @@ export function Connect() {
   const [saving, setSaving] = useState(false)
   const [diagnose, setDiagnose] = useState<DiagnoseResult | null>(null)
   const [showSetup, setShowSetup] = useState(false)
-  // #1: Delete confirmation on companion pane
-  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; title: string } | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -125,6 +142,7 @@ export function Connect() {
   async function checkAndBoot(url: string, token: string) {
     const result = await checkHealth(url, token)
     if (result.ok) {
+      store.setHostedMode(Boolean(result.hostedMode))
       store.setConnection('ok')
       setDiagnose(null)
       setShowSetup(false)
@@ -171,42 +189,37 @@ export function Connect() {
     setDiagnose(r)
   }
 
-  async function onConfirmDelete() {
-    if (!deleteConfirm) return
-    try {
-      await deleteSession(deleteConfirm.id)
-      store.deleteSession(deleteConfirm.id)
-    } catch (err) {
-      console.error(err)
-    }
-    setDeleteConfirm(null)
-  }
-
   const configured = Boolean(state.backendUrl && state.token)
   const connected = state.connection === 'ok'
   const activeBusy = state.activeTranscript.length > 0 &&
     state.activeTranscript[state.activeTranscript.length - 1]?.kind !== 'result'
   const gs = glassesState(state.mode, activeBusy)
+  const hostLabel = shortHost(state.backendUrl)
 
   return (
-    <div className="space-y-3">
-      {/* ── Status bar ── */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <StatusDot connected={connected} />
-          <span className="text-normal-subtitle">
-            {connected ? 'connected' : configured ? 'disconnected' : 'not configured'}
-          </span>
+    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-normal-subtitle">Server Connection</div>
+          <div className="flex items-center gap-2 mt-0.5">
+            <StatusDot connected={connected} />
+            <span className="text-xs text-text-dim truncate">
+              {connected
+                ? `${hostLabel || 'Connected'}${state.hostedMode ? ' · Hosted Beta' : ''}`
+                : configured
+                  ? `Disconnected (${hostLabel})`
+                  : 'Not configured'}
+            </span>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {configured && <Badge>{maskToken(state.token)}</Badge>}
-          <Button variant="ghost" size="sm" onClick={() => setShowSetup(!showSetup)}>
-            {showSetup ? 'hide' : 'setup'}
+          <Button variant="secondary" size="sm" onClick={() => setShowSetup(!showSetup)}>
+            {showSetup ? 'Hide Setup' : 'Server Setup'}
           </Button>
         </div>
       </div>
 
-      {/* #8: Glasses state indicator */}
       {gs && (
         <div className={`rounded bg-surface px-3 py-1.5 ${gs.color} text-normal-subtitle`}>
           {gs.label}
@@ -223,18 +236,18 @@ export function Connect() {
         <div className="space-y-2 rounded bg-surface p-3">
           <div className="space-y-1">
             <label className="text-normal-detail text-text-dim">Backend URL</label>
-            <Input type="url" placeholder="https://abc.trycloudflare.com" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
+            <Input type="url" placeholder="https://api.om3ga.ai" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
           </div>
           <div className="space-y-1">
             <label className="text-normal-detail text-text-dim">Bearer token</label>
-            <Input type="password" placeholder="paste from terminal" value={tokenInput} onChange={(e) => setTokenInput(e.target.value)} />
+            <Input type="password" placeholder="om3ga_... bearer token" value={tokenInput} onChange={(e) => setTokenInput(e.target.value)} />
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={onSave} disabled={saving || !urlInput || !tokenInput}>
               {configured ? 'Reconnect' : 'Connect'}
             </Button>
-            <Button variant="ghost" onClick={() => void onDiagnose()} disabled={!urlInput && !state.backendUrl}>Diagnose</Button>
-            {configured && <Button variant="ghost" onClick={() => void onLogout()}>Logout</Button>}
+            <Button variant="secondary" onClick={() => void onDiagnose()} disabled={!urlInput && !state.backendUrl}>Diagnose</Button>
+            {configured && <Button variant="secondary" onClick={() => void onLogout()}>Logout</Button>}
           </div>
           {diagnose && (
             <div className="text-normal-detail space-y-1">
@@ -247,13 +260,86 @@ export function Connect() {
           )}
         </div>
       )}
+    </div>
+  )
+}
 
-      <Divider />
+function TerminalBetaPreview() {
+  const [step, setStep] = useState(1)
 
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setStep((s) => (s >= DEMO_TERMINAL_LINES.length ? 1 : s + 1))
+    }, 1400)
+    return () => window.clearInterval(id)
+  }, [])
+
+  return (
+    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+      <div className="space-y-0.5">
+        <div className="text-normal-subtitle">AI Terminals — Beta Preview</div>
+        <div className="text-xs text-text-dim">
+          Off by default on hosted accounts. Live voice-to-terminal linking is in private beta.
+        </div>
+      </div>
+
+      <div className="rounded border border-white/10 bg-black/70 p-3 font-mono text-xs space-y-1 min-h-[126px]">
+        <div className="flex items-center justify-between text-[10px] text-text-dim pb-1 border-b border-white/10">
+          <span>G2 HUD · TERMINAL DEMO</span>
+          <span className="text-positive">● PREVIEW</span>
+        </div>
+        {DEMO_TERMINAL_LINES.slice(0, step).map((ln, i) => (
+          <div key={i} className={ln.startsWith('✓') ? 'text-positive' : ln.startsWith('$') ? 'text-text' : 'text-text-dim'}>
+            {ln}
+            {i === step - 1 ? ' ▍' : ''}
+          </div>
+        ))}
+      </div>
+
+      <p className="text-xs text-text-dim leading-relaxed">
+        {OM3GA_CONFIG.hostedReleaseStage === 'beta' ? (
+          <>
+            Want to beta test linking your own coding terminal to OM3GA HUB? Contact{' '}
+            <a href={`mailto:${OM3GA_CONFIG.betaContactEmail}`} className="underline font-mono">
+              {OM3GA_CONFIG.betaContactEmail}
+            </a>{' '}
+            or open the AI Setup Guide below.
+          </>
+        ) : (
+          <>
+            Need help linking your own coding terminal? Refer to the README or use the AI Setup Guide below.
+          </>
+        )}
+      </p>
+    </div>
+  )
+}
+
+export function TerminalSessionsPanel() {
+  const state = useAppState()
+  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; title: string } | null>(null)
+
+  async function onConfirmDelete() {
+    if (!deleteConfirm) return
+    try {
+      await deleteSession(deleteConfirm.id)
+      store.deleteSession(deleteConfirm.id)
+    } catch (err) {
+      console.error(err)
+    }
+    setDeleteConfirm(null)
+  }
+
+  if (state.hostedMode) {
+    return <TerminalBetaPreview />
+  }
+
+  return (
+    <div className="space-y-3">
       {/* ── Sessions ── */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-normal-subtitle">Sessions</span>
+          <span className="text-normal-subtitle">Terminal Sessions</span>
           <span className="text-normal-detail text-text-dim">
             {state.sessions.length}{state.activeSessionId ? ' · 1 active' : ''}
           </span>
@@ -307,7 +393,7 @@ export function Connect() {
               "{deleteConfirm.title}" will be permanently deleted. This cannot be undone.
             </div>
             <div className="flex gap-2 justify-end">
-              <Button variant="ghost" onClick={() => setDeleteConfirm(null)}>Cancel</Button>
+              <Button variant="secondary" onClick={() => setDeleteConfirm(null)}>Cancel</Button>
               <Button onClick={() => void onConfirmDelete()}>Delete</Button>
             </div>
           </div>
@@ -318,7 +404,7 @@ export function Connect() {
 
       {/* ── Gesture reference ── */}
       <div className="space-y-1">
-        <div className="text-normal-detail text-text-dim font-semibold">Glasses controls</div>
+        <div className="text-normal-detail text-text-dim font-semibold">Terminal glasses controls</div>
         <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-normal-detail text-text-dim">
           <span><Kbd>swipe ↑↓</Kbd> scroll list</span>
           <span><Kbd>tap</Kbd> select / record</span>

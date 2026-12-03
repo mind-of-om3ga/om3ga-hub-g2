@@ -99,7 +99,8 @@ import {
   validateBrightnessForClearVoice,
   type DisplayBrightnessLevel,
 } from '../displayState'
-import { Connect } from './Connect'
+import { Connect, TerminalSessionsPanel } from './Connect'
+import { HostedModuleNotice } from './HostedModuleNotice'
 import { SettingsCard } from './Settings'
 
 type PhoneTab = 'home' | 'clearvoice' | 'copilot' | 'glasses' | 'widgets' | 'planner' | 'nav' | 'crypto' | 'settings'
@@ -1506,6 +1507,12 @@ export function HubCustomizerCard() {
                     <div className="text-[11px] text-text-dim leading-snug">
                       {meta.requirementDetail}
                     </div>
+                    {isOn && (
+                      <HostedModuleNotice
+                        moduleId={id}
+                        onOpenSettings={() => setTab('settings')}
+                      />
+                    )}
                     {id === 'spanish' && isOn && (
                       <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
                         <div className="text-[11px] font-medium text-text-dim">
@@ -1653,6 +1660,10 @@ export function HubCustomizerCard() {
           </div>
         </div>
       )}
+
+      <div className={tab === 'settings' ? 'space-y-4' : 'hidden'}>
+        <Connect />
+      </div>
 
       {/* TAB 3: ADVANCED (Connection Overrides + Server & Terminal Config) */}
       {tab === 'settings' && (
@@ -1847,18 +1858,20 @@ export function HubCustomizerCard() {
         </div>
       )}
 
-      <div className={tab === 'settings' ? 'space-y-4' : 'hidden'}>
-        <Divider />
-        <Connect />
-        <SettingsCard />
-      </div>
+      {tab === 'settings' && (
+        <div className="space-y-4">
+          <Divider />
+          <TerminalSessionsPanel />
+          <SettingsCard />
+        </div>
+      )}
 
       {/* TAB 4: AI SETUP GUIDE & SUPPORT */}
       {tab === 'settings' && (
         <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-normal-subtitle">AI Setup Assistant &amp; Support</span>
-            <Badge>Non-Coder Friendly</Badge>
+          <div className="space-y-0.5">
+            <div className="text-normal-subtitle">AI Setup Assistant &amp; Support</div>
+            <div className="text-xs text-text-dim">Non-coder friendly — guided 1-on-1 setup</div>
           </div>
           <p className="text-xs text-text-dim leading-relaxed">
             Setting up API keys, Google App Passwords, Tailscale, or the Mac SMS relay? Tap below to copy our structured installer prompt, then paste it into Claude, ChatGPT, Grok, or Gemini for a step-by-step 1-on-1 setup walkthrough.
@@ -1870,10 +1883,10 @@ export function HubCustomizerCard() {
             <Button variant="secondary" size="sm" onClick={() => void copyGuideLink()}>
               {copiedGuideLink ? '✓ Copied Guide URL!' : 'Copy Guide URL'}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void downloadAiGuide()}>
+            <Button variant="secondary" size="sm" onClick={() => void downloadAiGuide()}>
               Download .txt
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
+            <Button variant="secondary" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
               {showPromptBox ? 'Hide Prompt' : 'View Prompt'}
             </Button>
           </div>

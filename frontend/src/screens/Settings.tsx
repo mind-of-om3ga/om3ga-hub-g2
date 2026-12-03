@@ -21,7 +21,7 @@ export function SettingsCard() {
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const configured = Boolean(state.backendUrl && state.token && state.connection === 'ok')
+  const configured = Boolean(state.backendUrl && state.token && state.connection === 'ok' && !state.hostedMode)
 
   useEffect(() => {
     if (!configured) { setSettings(null); return }

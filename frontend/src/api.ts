@@ -39,6 +39,7 @@ export interface HealthResult {
   ok: boolean
   reason?: string
   failedUrl?: string
+  hostedMode?: boolean
 }
 
 function describeError(err: unknown): string {
@@ -53,9 +54,12 @@ export async function checkHealth(backendUrl: string, token: string): Promise<He
   const base = backendUrl.replace(/\/$/, '')
   // 1) Reachability check: /api/health is unauthed, so no CORS preflight.
   const healthUrl = base + '/api/health'
+  let hostedMode = false
   try {
     const res = await fetch(healthUrl, { method: 'GET' })
     if (!res.ok) return { ok: false, reason: `health HTTP ${res.status}`, failedUrl: healthUrl }
+    const data = (await res.json().catch(() => null)) as { hostedMode?: boolean } | null
+    hostedMode = Boolean(data?.hostedMode)
   } catch (err) {
     return { ok: false, reason: `can't reach backend: ${describeError(err)}`, failedUrl: healthUrl }
   }
@@ -70,7 +74,7 @@ export async function checkHealth(backendUrl: string, token: string): Promise<He
     })
     if (res.status === 401) return { ok: false, reason: 'wrong bearer token (401)', failedUrl: cfgUrl }
     if (!res.ok) return { ok: false, reason: `config HTTP ${res.status}`, failedUrl: cfgUrl }
-    return { ok: true }
+    return { ok: true, hostedMode }
   } catch (err) {
     return { ok: false, reason: `auth request blocked: ${describeError(err)}`, failedUrl: cfgUrl }
   }
@@ -425,12 +429,27 @@ export class SseClient {
 }
 
 export async function bootstrap(): Promise<void> {
-  const { backendUrl, token } = store.getState()
+  const { backendUrl, token, hostedMode } = store.getState()
   if (!backendUrl || !token) return
   try {
-    const [cfg, sessions] = await Promise.all([getConfig(), listSessions()])
+    const cfg = await getConfig()
     store.setBackendConfig(cfg)
-    store.setSessions(sessions)
+    if (hostedMode) {
+      store.setSessions([])
+    } else {
+      try {
+        const sessions = await listSessions()
+        store.setSessions(sessions)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (msg.includes('403')) {
+          store.setHostedMode(true)
+          store.setSessions([])
+        } else {
+          throw err
+        }
+      }
+    }
     markPcReachable(true)
     store.setConnection('ok')
   } catch (err) {

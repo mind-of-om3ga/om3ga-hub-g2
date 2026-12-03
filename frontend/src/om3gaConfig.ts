@@ -4,7 +4,7 @@ const isPublicBuild = import.meta.env.VITE_OM3GA_PUBLIC === 'true'
 
 export const OM3GA_CONFIG = {
   edition: isPublicBuild ? 'public' : 'personal',
-  version: '0.2.204',
+  version: '0.2.214',
   hubTitle: isPublicBuild ? 'OM3GA HUB' : 'OM3GA HUB',
   terminalLabel: isPublicBuild ? 'AI TERMINAL' : 'OM3GA TERMINAL',
   tickerProduct: (import.meta.env.VITE_TICKER_SYMBOL ?? (isPublicBuild ? '' : 'XRP-USD')).trim(),
@@ -12,6 +12,8 @@ export const OM3GA_CONFIG = {
   contactsOnlyStrict: true,
   supportUrl: 'https://om3ga.ai',
   supportEmail: 'support@om3ga.ai',
+  hostedReleaseStage: 'beta' as 'beta' | 'public',
+  betaContactEmail: 'chad@om3ga.ai',
 } as const
 
 let lastCancelAt = 0

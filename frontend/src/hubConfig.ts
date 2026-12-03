@@ -291,7 +291,7 @@ const DEFAULT_ORDER: HubModuleId[] = [
 const DEFAULT_PREFS: HubPreferences = {
   hubLayout: 'categorized',
   moduleOrder: [...DEFAULT_ORDER],
-  hiddenModules: [],
+  hiddenModules: ['terminals', 'o3', 'messages', 'calls', 'email'],
   headerPill: 'off',
   tempUnit: 'F',
   batteryMode: 'always',

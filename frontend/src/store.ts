@@ -13,6 +13,7 @@ export interface AppState {
   token: string | null
   connection: ConnectionStatus
   connectionError: string | null
+  hostedMode: boolean
 
   projects: string[]
   defaultProjectName: string | null
@@ -50,6 +51,7 @@ const initialState: AppState = {
   token: null,
   connection: 'unknown',
   connectionError: null,
+  hostedMode: false,
 
   projects: [],
   defaultProjectName: null,
@@ -174,16 +176,20 @@ export const store = {
       backendUrl: null,
       token: null,
       connection: 'unknown',
+      hostedMode: false,
       mode: 'unconfigured',
     })
+  },
+  setHostedMode(hostedMode: boolean): void {
+    set({ hostedMode })
   },
   setConnection(status: ConnectionStatus, err?: string | null): void {
     set({ connection: status, connectionError: err ?? null })
   },
   setBackendConfig(cfg: BackendConfig): void {
     set({
-      projects: cfg.projects.map((p) => p.name),
-      defaultProjectName: cfg.defaultProjectName,
+      projects: Array.isArray(cfg.projects) ? cfg.projects.map((p) => p.name) : [],
+      defaultProjectName: cfg.defaultProjectName ?? null,
     })
   },
 

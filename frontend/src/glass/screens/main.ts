@@ -1,3 +1,4 @@
+import { HOSTED_MODULE_INFO, getHostedGuidance, isHostedUnlinkedModule, type HostedUnlinkedModuleId } from '../../hostedModules'
 import { store } from '../../store'
 import { line } from '../theme'
 import type { AppSnapshot, AppActions } from '../shared'
@@ -652,6 +653,21 @@ function renderNoteDetail(note: NoteItem) {
   ]
   while (lines.length < 9) lines.push(line(''))
   lines.push(line('swipe: back/add/scroll/del · 2tap: ok', 'meta'))
+  return { lines }
+}
+
+function renderHostedUnlinkedView(modId: HostedUnlinkedModuleId) {
+  const info = HOSTED_MODULE_INFO[modId]
+  const g = getHostedGuidance()
+  const hdr = fitHeader(`◆ ${info.glassesHeader} · ${g.glassesTag}`, headerStatus())
+  const lines = [
+    line(hdr),
+    line('[‹ BACK TO OM3GA HUB]'),
+    ...info.glassesBody.map((txt) => line(txt)),
+    line('  ─────────────────────────────'),
+    ...g.glassesFooterLines.map((txt) => line(txt)),
+    line('tap: back to OM3GA Hub', 'meta'),
+  ]
   return { lines }
 }
 
@@ -2681,6 +2697,9 @@ function renderMainScreenInner(snapshot: AppSnapshot, nav: { highlightedIndex: n
     if (currentView === 'category') {
       return renderCategoryView(nav.highlightedIndex, snapshot.sessions.length)
     }
+    if (store.getState().hostedMode && isHostedUnlinkedModule(currentView)) {
+      return renderHostedUnlinkedView(currentView)
+    }
     if (currentView === 'o3') {
       return renderO3View()
     }
@@ -3044,6 +3063,18 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         shadeTabArmed = true
         return { ...nav }
       }
+    }
+    if (store.getState().hostedMode && isHostedUnlinkedModule(currentView)) {
+      if (action.type === 'GO_BACK') {
+        const ret = returnFromModule(currentView)
+        return { ...nav, highlightedIndex: ret.index }
+      }
+      if (action.type === 'SELECT_HIGHLIGHTED') {
+        if (isWithinCancelCooldown()) return nav
+        const ret = returnFromModule(currentView)
+        return { ...nav, highlightedIndex: ret.index }
+      }
+      return nav
     }
     if (currentView === 'o3') {
       const turn = getLatestO3Turn()
