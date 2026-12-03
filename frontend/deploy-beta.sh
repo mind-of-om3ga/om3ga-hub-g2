@@ -120,7 +120,7 @@ bun run build
 python3 -c "import json; p='app.json'; d=json.load(open(p)); d['version']='$TARGET_VER'; json.dump(d, open(p,'w'), indent=2)"
 PKG1="om3ga-hub-${TARGET_VER}.ehpk"
 bunx @evenrealities/evenhub-cli pack app.json dist -o "$PKG1"
-bunx @evenrealities/evenhub-cli upload "$PKG1" -m "${RELEASE_NOTES:-OM3GA HUB v${TARGET_VER}}"
+bunx @evenrealities/evenhub-cli upload "$PKG1" -m "${RELEASE_NOTES:-OM3GA HUB v${TARGET_VER} — If the Update button stays visible after updating, force-close and reopen the Even app once.}"
 bunx @evenrealities/evenhub-cli promote "$TARGET_VER" --to beta
 
 python3 - "$CHASER_VER" << 'PY_CHASER'
@@ -136,7 +136,7 @@ bun run build
 python3 -c "import json; p='app.json'; d=json.load(open(p)); d['version']='$CHASER_VER'; json.dump(d, open(p,'w'), indent=2)"
 PKG2="om3ga-hub-${CHASER_VER}.ehpk"
 bunx @evenrealities/evenhub-cli pack app.json dist -o "$PKG2"
-bunx @evenrealities/evenhub-cli upload "$PKG2" -m "${RELEASE_NOTES:-OM3GA HUB v${CHASER_VER}}"
+bunx @evenrealities/evenhub-cli upload "$PKG2" -m "${RELEASE_NOTES:-OM3GA HUB v${CHASER_VER} — If the Update button stays visible after updating, force-close and reopen the Even app once.}"
 bunx @evenrealities/evenhub-cli promote "$CHASER_VER" --to beta
 
 mkdir -p "$HOME/.cc-g2"
