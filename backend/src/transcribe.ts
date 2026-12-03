@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { isHostedMode } from './tenants.ts'
 
 const SAMPLE_RATE = 16_000
 const CHANNELS = 1
@@ -99,6 +100,43 @@ async function transcribeForeignWithGemini(wavBuffer: Buffer, lang: ForeignLang)
     .trim()
 }
 
+async function transcribeEnglishCloud(wavBuffer: Buffer): Promise<string> {
+  const openaiKey = (process.env.OPENAI_API_KEY ?? '').trim()
+  if (openaiKey) {
+    const fd = new FormData()
+    fd.append('file', new Blob([new Uint8Array(wavBuffer)], { type: 'audio/wav' }), 'audio.wav')
+    fd.append('model', (process.env.OPENAI_STT_MODEL ?? 'whisper-1').trim() || 'whisper-1')
+    fd.append('language', 'en')
+    const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${openaiKey}` },
+      body: fd,
+    })
+    if (!resp.ok) throw new Error(`OpenAI STT HTTP ${resp.status}`)
+    const j = (await resp.json()) as { text?: string }
+    return (j.text ?? '').trim()
+  }
+  const apiKey = (process.env.GEMINI_API_KEY ?? '').trim()
+  if (!apiKey) throw new Error('Set OPENAI_API_KEY or GEMINI_API_KEY for hosted STT')
+  const resp = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [
+          { text: 'Transcribe this English speech verbatim. Return ONLY spoken text with no quotes or labels. If silent, return empty text.' },
+          { inlineData: { mimeType: 'audio/wav', data: wavBuffer.toString('base64') } },
+        ] }],
+        generationConfig: { maxOutputTokens: 200, thinkingConfig: { thinkingLevel: 'minimal' } },
+      }),
+    },
+  )
+  if (!resp.ok) throw new Error(`Gemini EN STT HTTP ${resp.status}`)
+  const data = (await resp.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
+  return (data.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('').trim()
+}
+
 interface DaemonReply {
   id?: string
   ready?: boolean
@@ -125,6 +163,7 @@ const pendingJobs = new Map<string, PendingJob>()
 function ensureWhisperDaemon(): ChildProcessWithoutNullStreams {
   if (daemonProc && !daemonProc.killed) return daemonProc
 
+  if (isHostedMode()) throw new Error('whisper_daemon_disabled_in_hosted_mode')
   const pyBin = join(process.cwd(), '..', '.whisper-venv', 'bin', 'python')
   const daemonScript = join(process.cwd(), 'whisper_daemon.py')
   const child = spawn(pyBin, ['-u', daemonScript], {
@@ -165,12 +204,16 @@ function ensureWhisperDaemon(): ChildProcessWithoutNullStreams {
     }
   })
 
+  child.on('error', (err) => {
+    console.warn('[whisper-daemon] spawn error:', err.message)
+    if (daemonProc === child) daemonProc = null
+  })
   daemonProc = child
   return child
 }
 
 // Pre-warm immediately when server boots
-ensureWhisperDaemon()
+if (!isHostedMode()) ensureWhisperDaemon()
 
 function callWarmDaemon(payload: Record<string, unknown>, timeoutMs = 10_000): Promise<DaemonReply> {
   const proc = ensureWhisperDaemon()
@@ -221,6 +264,17 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
     }
   }
 
+  if (isHostedMode()) {
+    try {
+      const text = await transcribeEnglishCloud(wavBuffer)
+      res.json({ text, speakerSim: null, voiceprintSamples: 0 })
+    } catch (err) {
+      console.error('[transcribe:en:hosted] error:', err)
+      res.status(502).json({ error: 'transcription_failed' })
+    }
+    return
+  }
+
   const tmpWav = join(tmpdir(), `g2-${randomUUID()}.wav`)
   try {
     await writeFile(tmpWav, wavBuffer)
@@ -242,6 +296,7 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
 }
 
 export async function voiceprintEnrollHandler(req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) { res.status(501).json({ error: 'voiceprint_disabled_in_hosted_mode' }); return }
   const body = req.body
   if (!Buffer.isBuffer(body) || body.length === 0) {
     res.status(400).json({ error: 'empty audio body' })
@@ -274,6 +329,7 @@ export async function voiceprintEnrollHandler(req: Request, res: Response): Prom
 }
 
 export async function voiceprintStatusHandler(_req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) { res.json({ enrolled: false, samples: 0, hosted: true }); return }
   try {
     const reply = await callWarmDaemon({ action: 'voiceprint_status' }, 5_000)
     res.json({
@@ -287,6 +343,7 @@ export async function voiceprintStatusHandler(_req: Request, res: Response): Pro
 }
 
 export async function voiceprintClearHandler(_req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) { res.status(501).json({ error: 'voiceprint_disabled_in_hosted_mode' }); return }
   try {
     const reply = await callWarmDaemon({ action: 'voiceprint_clear' }, 5_000)
     res.json({ ok: true, samples: reply.samples ?? 0 })

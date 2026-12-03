@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { isHostedMode } from './tenants.ts'
 import { join, resolve } from 'node:path'
 import type { NoteItem } from './notes.ts'
 import type { GrokSession } from './grokBridge.ts'
@@ -79,6 +80,7 @@ function removeByTag(dir: string, tag: string): void {
 }
 
 export function syncNoteMarkdown(note: NoteItem): void {
+  if (isHostedMode()) return
   if (!cfg.enabled) return
   try {
     const base = expandHome(cfg.exportDir)
@@ -110,6 +112,7 @@ export function syncNoteMarkdown(note: NoteItem): void {
 }
 
 export function removeNoteMarkdown(noteId: string): void {
+  if (isHostedMode()) return
   try {
     const notesDir = join(expandHome(cfg.exportDir), 'Notes')
     removeByTag(notesDir, shortTag(noteId))
@@ -117,6 +120,7 @@ export function removeNoteMarkdown(noteId: string): void {
 }
 
 export function syncGrokSessionMarkdown(session: GrokSession): void {
+  if (isHostedMode()) return
   if (!cfg.enabled) return
   try {
     const base = expandHome(cfg.exportDir)
@@ -153,6 +157,7 @@ export function syncGrokSessionMarkdown(session: GrokSession): void {
 }
 
 export function removeGrokSessionMarkdown(sessionId: string): void {
+  if (isHostedMode()) return
   try {
     const grokDir = join(expandHome(cfg.exportDir), 'Grok-Chats')
     removeByTag(grokDir, shortTag(sessionId))
@@ -160,6 +165,7 @@ export function removeGrokSessionMarkdown(sessionId: string): void {
 }
 
 export function syncAllMarkdownNow(notes: NoteItem[], sessions: GrokSession[]): { notesCount: number; grokCount: number; resolvedDir: string } {
+  if (isHostedMode()) return { notesCount: 0, grokCount: 0, resolvedDir: '' }
   const base = expandHome(cfg.exportDir)
   mkdirSync(join(base, 'Notes'), { recursive: true })
   mkdirSync(join(base, 'Grok-Chats'), { recursive: true })

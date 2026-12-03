@@ -1,13 +1,12 @@
 import type { Request, Response } from 'express'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getTenantFile } from './tenants.ts'
 import { ImapFlow } from 'imapflow'
 import nodemailer from 'nodemailer'
 import { simpleParser } from 'mailparser'
 import { paginateText } from './o3Bridge.ts'
 
-const ACCOUNTS_FILE = join(homedir(), '.cc-g2', 'email-accounts.json')
+const accountsFile = () => getTenantFile('email-accounts.json')
 
 export interface EmailAccountConfig {
   id: string
@@ -41,8 +40,9 @@ export interface EmailDetail extends EmailSummary {
 
 function loadAccounts(): EmailAccountConfig[] {
   try {
-    if (!existsSync(ACCOUNTS_FILE)) return []
-    const raw = JSON.parse(readFileSync(ACCOUNTS_FILE, 'utf8'))
+    const f = accountsFile()
+    if (!existsSync(f)) return []
+    const raw = JSON.parse(readFileSync(f, 'utf8'))
     if (!Array.isArray(raw)) return []
     return raw.filter((x) => x && x.id && x.email && x.appPassword)
   } catch (err) {

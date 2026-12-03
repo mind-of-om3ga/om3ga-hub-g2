@@ -1,7 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getTenantDataDir, getTenantFile } from './tenants.ts'
 import type { Request, Response } from 'express'
 
 export type ApiProvider = 'kraken' | 'nexo-pro'
@@ -27,14 +26,14 @@ interface StoredPortfolioMeta {
   minUsdThreshold: number
 }
 
-const DATA_DIR = join(homedir(), '.cc-g2')
-const STORE_PATH = join(DATA_DIR, 'portfolio-sources.json')
-const META_PATH = join(DATA_DIR, 'portfolio-meta.json')
+const storePath = () => getTenantFile('portfolio-sources.json')
+const metaPath = () => getTenantFile('portfolio-meta.json')
 
 function loadSources(): StoredPortfolioSource[] {
   try {
-    if (!existsSync(STORE_PATH)) return []
-    const parsed = JSON.parse(readFileSync(STORE_PATH, 'utf8'))
+    const p = storePath()
+    if (!existsSync(p)) return []
+    const parsed = JSON.parse(readFileSync(p, 'utf8'))
     return Array.isArray(parsed) ? (parsed as StoredPortfolioSource[]) : []
   } catch {
     return []
@@ -42,18 +41,20 @@ function loadSources(): StoredPortfolioSource[] {
 }
 
 function saveSources(list: StoredPortfolioSource[]): void {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
-  if (existsSync(STORE_PATH)) {
-    try { copyFileSync(STORE_PATH, `${STORE_PATH}.bak`) } catch {}
+  getTenantDataDir()
+  const p = storePath()
+  if (existsSync(p)) {
+    try { copyFileSync(p, `${p}.bak`) } catch {}
   }
-  writeFileSync(STORE_PATH, JSON.stringify(list, null, 2), { mode: 0o600 })
-  try { chmodSync(STORE_PATH, 0o600) } catch {}
+  writeFileSync(p, JSON.stringify(list, null, 2), { mode: 0o600 })
+  try { chmodSync(p, 0o600) } catch {}
 }
 
 function loadMeta(): StoredPortfolioMeta {
   try {
-    if (!existsSync(META_PATH)) return { minUsdThreshold: 1 }
-    const parsed = JSON.parse(readFileSync(META_PATH, 'utf8'))
+    const p = metaPath()
+    if (!existsSync(p)) return { minUsdThreshold: 1 }
+    const parsed = JSON.parse(readFileSync(p, 'utf8'))
     const min = Number(parsed?.minUsdThreshold)
     return { minUsdThreshold: Number.isFinite(min) && min >= 0 ? min : 1 }
   } catch {
@@ -62,9 +63,10 @@ function loadMeta(): StoredPortfolioMeta {
 }
 
 function saveMeta(meta: StoredPortfolioMeta): void {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(META_PATH, JSON.stringify(meta, null, 2), { mode: 0o600 })
-  try { chmodSync(META_PATH, 0o600) } catch {}
+  getTenantDataDir()
+  const p = metaPath()
+  writeFileSync(p, JSON.stringify(meta, null, 2), { mode: 0o600 })
+  try { chmodSync(p, 0o600) } catch {}
 }
 
 function maskKey(k?: string): string {

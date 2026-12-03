@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { getCurrentTenantId, getTenantDataDir, getTenantFile } from './tenants.ts'
 
 export interface SmsItem {
   id: string
@@ -13,9 +12,8 @@ export interface SmsItem {
   isContact?: boolean
 }
 
-const DATA_DIR = join(homedir(), '.cc-g2')
-const SMS_FILE = join(DATA_DIR, 'sms.json')
-const CONTACTS_FILE = join(DATA_DIR, 'contacts.json')
+const smsFile = () => getTenantFile('sms.json')
+const contactsFile = () => getTenantFile('contacts.json')
 const SELF_NUMBERS = new Set(
   (process.env.SELF_PHONE_NUMBERS ?? '')
     .split(',')
@@ -38,15 +36,23 @@ export function normPhone(raw: string): string {
 
 function loadContacts(): Record<string, string> {
   try {
-    if (!existsSync(CONTACTS_FILE)) return {}
-    const raw = JSON.parse(readFileSync(CONTACTS_FILE, 'utf8'))
+    const cf = contactsFile()
+    if (!existsSync(cf)) return {}
+    const raw = JSON.parse(readFileSync(cf, 'utf8'))
     return raw && typeof raw === 'object' ? raw : {}
   } catch {
     return {}
   }
 }
 
-let contactsMap: Record<string, string> = loadContacts()
+const contactsByTenant = new Map<string, Record<string, string>>()
+function getContactsMap(): Record<string, string> {
+  const tid = getCurrentTenantId()
+  let m = contactsByTenant.get(tid)
+  if (!m) { m = loadContacts(); contactsByTenant.set(tid, m) }
+  return m
+}
+function setContactsMap(m: Record<string, string>): void { contactsByTenant.set(getCurrentTenantId(), m) }
 
 function capPerThread(items: SmsItem[]): SmsItem[] {
   const byPeer = new Map<string, SmsItem[]>()
@@ -75,6 +81,7 @@ export function resolveContact(rawSender: string, rawAddress?: string): { name: 
   const norm = normPhone(a) || normPhone(s)
   if (norm && SELF_NUMBERS.has(norm)) return null
 
+  const contactsMap = getContactsMap()
   if (norm && contactsMap[norm]) {
     return { name: contactsMap[norm]!, address: `+1${norm}` }
   }
@@ -114,8 +121,9 @@ function normalizeSmsBody(raw: string): string {
 
 function loadSms(): SmsItem[] {
   try {
-    if (!existsSync(SMS_FILE)) return []
-    const raw = JSON.parse(readFileSync(SMS_FILE, 'utf8'))
+    const sf = smsFile()
+    if (!existsSync(sf)) return []
+    const raw = JSON.parse(readFileSync(sf, 'utf8'))
     if (!Array.isArray(raw)) return []
     return capPerThread(
       raw.filter((m) => {
@@ -144,36 +152,45 @@ function loadSms(): SmsItem[] {
 
 function saveSms(items: SmsItem[]): void {
   try {
-    mkdirSync(DATA_DIR, { recursive: true })
-    writeFileSync(SMS_FILE, JSON.stringify(capPerThread(items), null, 2))
+    getTenantDataDir()
+    writeFileSync(smsFile(), JSON.stringify(capPerThread(items), null, 2))
   } catch {}
 }
 
-let messages: SmsItem[] = loadSms()
-messages = messages.map((m) => ({ ...m, body: normalizeSmsBody(m.body) }))
-saveSms(messages)
+const messagesByTenant = new Map<string, SmsItem[]>()
+function getMessages(): SmsItem[] {
+  const tid = getCurrentTenantId()
+  let list = messagesByTenant.get(tid)
+  if (!list) {
+    list = loadSms().map((m) => ({ ...m, body: normalizeSmsBody(m.body) }))
+    messagesByTenant.set(tid, list)
+  }
+  return list
+}
+function setMessages(list: SmsItem[]): void { messagesByTenant.set(getCurrentTenantId(), list) }
 
 export function saveContactsMap(incoming: Record<string, string>): number {
-  const merged: Record<string, string> = { ...contactsMap }
+  const merged: Record<string, string> = { ...getContactsMap() }
   for (const [k, v] of Object.entries(incoming || {})) {
     const nk = normPhone(k)
     if (nk && !SELF_NUMBERS.has(nk) && typeof v === 'string' && v.trim()) {
       merged[nk] = v.trim()
     }
   }
-  contactsMap = merged
+  setContactsMap(merged)
   try {
-    mkdirSync(DATA_DIR, { recursive: true })
-    writeFileSync(CONTACTS_FILE, JSON.stringify(contactsMap, null, 2))
+    getTenantDataDir()
+    writeFileSync(contactsFile(), JSON.stringify(merged, null, 2))
   } catch {}
 
-  messages = loadSms()
-  saveSms(messages)
-  return Object.keys(contactsMap).length
+  const reloaded = loadSms()
+  setMessages(reloaded)
+  saveSms(reloaded)
+  return Object.keys(merged).length
 }
 
 export function listSms(): SmsItem[] {
-  return messages
+  return getMessages()
 }
 
 export function addIncomingSms(
@@ -181,6 +198,7 @@ export function addIncomingSms(
   body: string,
   opts?: { id?: string; address?: string; ts?: number; direction?: 'in' | 'out'; isContact?: boolean }
 ): SmsItem | null {
+  const messages = getMessages()
   if (opts?.id && messages.some((m) => m.id === opts.id)) {
     return messages.find((m) => m.id === opts.id) ?? null
   }
@@ -225,8 +243,9 @@ export function addIncomingSms(
     sent: opts?.direction === 'out' ? true : undefined,
     isContact,
   }
-  messages = capPerThread([...messages, item])
-  saveSms(messages)
+  const nextMsgs = capPerThread([...messages, item])
+  setMessages(nextMsgs)
+  saveSms(nextMsgs)
   return item
 }
 
@@ -236,7 +255,7 @@ export function addOutgoingSms(recipient: string, body: string, displayName?: st
   const addr = resolved?.address || (norm ? `+1${norm}` : recipient.trim())
   const disp =
     resolved?.name ||
-    (norm && contactsMap[norm]) ||
+    (norm && getContactsMap()[norm]) ||
     (displayName && /[a-zA-Z]/.test(displayName) ? displayName.trim() : '') ||
     recipient.trim()
 
@@ -250,12 +269,14 @@ export function addOutgoingSms(recipient: string, body: string, displayName?: st
     sent: false,
     isContact: true,
   }
-  messages = capPerThread([...messages, item])
-  saveSms(messages)
+  const nextOut = capPerThread([...getMessages(), item])
+  setMessages(nextOut)
+  saveSms(nextOut)
   return item
 }
 
 export function popPendingOutgoingSms(): SmsItem | null {
+  const messages = getMessages()
   const next = messages.find((m) => m.direction === 'out' && m.sent === false)
   if (!next) return null
   next.sent = true
@@ -269,7 +290,8 @@ export interface ContactDirectoryItem {
 }
 
 export function listContactsDirectory(): ContactDirectoryItem[] {
-  const map = Object.keys(contactsMap).length > 0 ? contactsMap : loadContacts()
+  const cur = getContactsMap()
+  const map = Object.keys(cur).length > 0 ? cur : loadContacts()
   const out: ContactDirectoryItem[] = []
   for (const [digits, name] of Object.entries(map)) {
     const norm = normPhone(digits)

@@ -1,15 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getTenantDataDir, getTenantFile } from './tenants.ts'
 import type { Request, Response } from 'express'
 
-const DATA_DIR = join(homedir(), '.cc-g2')
-const PREFS_PATH = join(DATA_DIR, 'ui-prefs.json')
+const prefsPath = () => getTenantFile('ui-prefs.json')
 
 function readMap(): Record<string, string> {
   try {
-    if (!existsSync(PREFS_PATH)) return {}
-    const parsed = JSON.parse(readFileSync(PREFS_PATH, 'utf8'))
+    const p = prefsPath()
+    if (!existsSync(p)) return {}
+    const parsed = JSON.parse(readFileSync(p, 'utf8'))
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
   } catch {
     return {}
@@ -17,10 +16,11 @@ function readMap(): Record<string, string> {
 }
 
 function writeMap(data: Record<string, string>): void {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(PREFS_PATH, JSON.stringify(data, null, 2), { mode: 0o600 })
+  getTenantDataDir()
+  const p = prefsPath()
+  writeFileSync(p, JSON.stringify(data, null, 2), { mode: 0o600 })
   try {
-    chmodSync(PREFS_PATH, 0o600)
+    chmodSync(p, 0o600)
   } catch {}
 }
 

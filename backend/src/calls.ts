@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { getCurrentTenantId, getTenantDataDir, getTenantFile } from './tenants.ts'
 import { resolveContact, SELF_NAMES } from './sms.ts'
 
 export interface CallAlert {
@@ -12,13 +11,13 @@ export interface CallAlert {
   isContact?: boolean
 }
 
-const DATA_DIR = join(homedir(), '.cc-g2')
-const CALLS_FILE = join(DATA_DIR, 'calls.json')
+const callsFile = () => getTenantFile('calls.json')
 
 function loadCalls(): CallAlert[] {
   try {
-    if (!existsSync(CALLS_FILE)) return []
-    const raw = JSON.parse(readFileSync(CALLS_FILE, 'utf8'))
+    const cf = callsFile()
+    if (!existsSync(cf)) return []
+    const raw = JSON.parse(readFileSync(cf, 'utf8'))
     return Array.isArray(raw) ? raw : []
   } catch {
     return []
@@ -27,21 +26,29 @@ function loadCalls(): CallAlert[] {
 
 function saveCalls(items: CallAlert[]): void {
   try {
-    mkdirSync(DATA_DIR, { recursive: true })
-    writeFileSync(CALLS_FILE, JSON.stringify(items.slice(-100), null, 2))
+    getTenantDataDir()
+    writeFileSync(callsFile(), JSON.stringify(items.slice(-100), null, 2))
   } catch {}
 }
 
-let calls: CallAlert[] = loadCalls()
+const callsByTenant = new Map<string, CallAlert[]>()
+function getCalls(): CallAlert[] {
+  const tid = getCurrentTenantId()
+  let list = callsByTenant.get(tid)
+  if (!list) { list = loadCalls(); callsByTenant.set(tid, list) }
+  return list
+}
+function setCalls(list: CallAlert[]): void { callsByTenant.set(getCurrentTenantId(), list) }
 
 export function listCalls(): CallAlert[] {
-  return calls
+  return getCalls()
 }
 
 export function addIncomingCall(
   caller: string,
   opts?: { id?: string; address?: string; status?: string; ts?: number; isContact?: boolean }
 ): CallAlert | null {
+  const calls = getCalls()
   if (opts?.id && calls.some((c) => c.id === opts.id)) {
     return calls.find((c) => c.id === opts.id) ?? null
   }
@@ -78,12 +85,14 @@ export function addIncomingCall(
     ts: opts?.ts ?? Date.now(),
     isContact,
   }
-  calls = [...calls, item].sort((a, b) => a.ts - b.ts).slice(-100)
-  saveCalls(calls)
+  const nextCalls = [...calls, item].sort((a, b) => a.ts - b.ts).slice(-100)
+  setCalls(nextCalls)
+  saveCalls(nextCalls)
   return item
 }
 
 export function dismissCall(id: string): boolean {
+  const calls = getCalls()
   const target = calls.find((c) => c.id === id)
   if (!target) return false
   target.status = 'dismissed'

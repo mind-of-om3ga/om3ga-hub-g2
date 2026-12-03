@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getTenantDataDir, getTenantFile } from './tenants.ts'
 import { randomUUID } from 'node:crypto'
 import { syncNoteMarkdown, removeNoteMarkdown } from './markdownSync.ts'
 
@@ -11,17 +10,17 @@ export interface NoteItem {
   ts: number
 }
 
-const DATA_DIR = join(homedir(), '.cc-g2')
-const NOTES_FILE = join(DATA_DIR, 'notes.json')
+const notesFile = () => getTenantFile('notes.json')
 
 function ensureDir(): void {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
+  getTenantDataDir()
 }
 
 export function listNotes(): NoteItem[] {
   try {
-    if (!existsSync(NOTES_FILE)) return []
-    const raw = JSON.parse(readFileSync(NOTES_FILE, 'utf8'))
+    const f = notesFile()
+    if (!existsSync(f)) return []
+    const raw = JSON.parse(readFileSync(f, 'utf8'))
     if (!Array.isArray(raw)) return []
     return raw.sort((a, b) => (b.ts || 0) - (a.ts || 0))
   } catch {
@@ -31,7 +30,7 @@ export function listNotes(): NoteItem[] {
 
 function saveNotes(items: NoteItem[]): void {
   ensureDir()
-  writeFileSync(NOTES_FILE, JSON.stringify(items, null, 2), 'utf8')
+  writeFileSync(notesFile(), JSON.stringify(items, null, 2), 'utf8')
 }
 
 export function addNote(subject: string, body: string): NoteItem {

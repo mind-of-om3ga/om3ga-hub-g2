@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as crypto from 'node:crypto'
+import { getBaseDataDir, getTenantCount, isHostedMode } from './tenants.ts'
 
 export interface ProjectEntry {
   name: string
@@ -33,11 +34,15 @@ export const VALID_PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set([
   'default',
 ])
 
-const CONFIG_DIR = path.join(os.homedir(), '.cc-g2')
-const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json')
-const SESSIONS_PATH = path.join(CONFIG_DIR, 'sessions.json')
+function getConfigPaths() {
+  const configDir = getBaseDataDir()
+  return { configDir, configPath: path.join(configDir, 'config.json'), sessionsPath: path.join(configDir, 'sessions.json') }
+}
 
 function defaultConfig(): ConfigFile {
+  if (isHostedMode()) {
+    return { token: crypto.randomBytes(32).toString('base64url'), projects: [], defaultProjectName: '', claudeBinary: 'claude', permissionMode: 'bypassPermissions', model: 'sonnet' }
+  }
   const homeCoding = path.join(os.homedir(), 'Desktop', 'Coding Stuff')
   return {
     token: crypto.randomBytes(32).toString('base64url'),
@@ -67,6 +72,7 @@ function defaultConfig(): ConfigFile {
 }
 
 export function loadConfig(): RuntimeConfig {
+  const { configDir: CONFIG_DIR, configPath: CONFIG_PATH, sessionsPath: SESSIONS_PATH } = getConfigPaths()
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
 
   let cfg: ConfigFile
@@ -137,7 +143,10 @@ export function loadConfig(): RuntimeConfig {
     cfg.defaultProjectName = validProjects[0]!.name
   }
 
-  // Surface the token to the operator ONCE on startup (stderr so stdout stays clean for logs)
+  if (isHostedMode()) {
+    console.error(`\n[OM3GA HUB] HOSTED_MODE=true | dataDir=${CONFIG_DIR} | activeTenants=${getTenantCount()}\n`)
+    return { ...cfg, configPath: CONFIG_PATH, configDir: CONFIG_DIR, sessionsPath: SESSIONS_PATH }
+  }
   const banner = [
     '',
     '════════════════════════════════════════════════════════════════',

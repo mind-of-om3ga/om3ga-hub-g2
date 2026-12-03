@@ -1,12 +1,10 @@
 import type { Request, Response as ExpressResponse } from 'express'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getCurrentTenantId, getTenantDataDir, getTenantFile } from './tenants.ts'
 
-const VAULT_DIR = join(homedir(), '.cc-g2')
-const EMAIL_ACCOUNTS_FILE = join(VAULT_DIR, 'email-accounts.json')
-const CAL_SOURCES_FILE = join(VAULT_DIR, 'calendar-sources.json')
-const CAL_EVENTS_FILE = join(VAULT_DIR, 'calendar-events.json')
+const emailAccountsFile = () => getTenantFile('email-accounts.json')
+const calSourcesFile = () => getTenantFile('calendar-sources.json')
+const calEventsFile = () => getTenantFile('calendar-events.json')
 
 export interface CalendarSource {
   id: string
@@ -46,19 +44,23 @@ interface CachedFeed {
   detail?: string
 }
 
-const feedCache = new Map<string, CachedFeed>()
+const feedCachesByTenant = new Map<string, Map<string, CachedFeed>>()
+function getFeedCache(): Map<string, CachedFeed> {
+  const tid = getCurrentTenantId()
+  let m = feedCachesByTenant.get(tid)
+  if (!m) { m = new Map(); feedCachesByTenant.set(tid, m) }
+  return m
+}
 const CACHE_TTL_MS = 90_000
 
 function ensureVault(): void {
-  if (!existsSync(VAULT_DIR)) {
-    mkdirSync(VAULT_DIR, { recursive: true, mode: 0o700 })
-  }
+  getTenantDataDir()
 }
 
 function loadEmailAccounts(): EmailAccountDisk[] {
   try {
-    if (!existsSync(EMAIL_ACCOUNTS_FILE)) return []
-    const raw = JSON.parse(readFileSync(EMAIL_ACCOUNTS_FILE, 'utf8'))
+    if (!existsSync(emailAccountsFile())) return []
+    const raw = JSON.parse(readFileSync(emailAccountsFile(), 'utf8'))
     if (!Array.isArray(raw)) return []
     return raw.filter((x) => x && x.id && x.email && x.appPassword)
   } catch {
@@ -68,8 +70,8 @@ function loadEmailAccounts(): EmailAccountDisk[] {
 
 function loadCustomSources(): CalendarSource[] {
   try {
-    if (!existsSync(CAL_SOURCES_FILE)) return []
-    const raw = JSON.parse(readFileSync(CAL_SOURCES_FILE, 'utf8'))
+    if (!existsSync(calSourcesFile())) return []
+    const raw = JSON.parse(readFileSync(calSourcesFile(), 'utf8'))
     return Array.isArray(raw) ? (raw as CalendarSource[]) : []
   } catch {
     return []
@@ -78,13 +80,13 @@ function loadCustomSources(): CalendarSource[] {
 
 function saveCustomSources(list: CalendarSource[]): void {
   ensureVault()
-  writeFileSync(CAL_SOURCES_FILE, JSON.stringify(list, null, 2), { mode: 0o600 })
+  writeFileSync(calSourcesFile(), JSON.stringify(list, null, 2), { mode: 0o600 })
 }
 
 function loadLocalEvents(): CalendarEventItem[] {
   try {
-    if (!existsSync(CAL_EVENTS_FILE)) return []
-    const raw = JSON.parse(readFileSync(CAL_EVENTS_FILE, 'utf8'))
+    if (!existsSync(calEventsFile())) return []
+    const raw = JSON.parse(readFileSync(calEventsFile(), 'utf8'))
     return Array.isArray(raw) ? (raw as CalendarEventItem[]) : []
   } catch {
     return []
@@ -93,7 +95,7 @@ function loadLocalEvents(): CalendarEventItem[] {
 
 function saveLocalEvents(list: CalendarEventItem[]): void {
   ensureVault()
-  writeFileSync(CAL_EVENTS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 })
+  writeFileSync(calEventsFile(), JSON.stringify(list, null, 2), { mode: 0o600 })
 }
 
 function unfoldIcsLines(raw: string): string[] {
@@ -401,7 +403,7 @@ async function fetchIcsFeed(
   force = false
 ): Promise<CachedFeed> {
   const key = `ics:${source.id}`
-  const prev = feedCache.get(key)
+  const prev = getFeedCache().get(key)
   if (!force && prev && Date.now() - prev.fetchedAt < CACHE_TTL_MS) return prev
 
   try {
@@ -419,13 +421,13 @@ async function fetchIcsFeed(
         status: res.status === 401 || res.status === 403 ? 'auth_blocked' : 'error',
         detail: `HTTP ${res.status}`,
       }
-      feedCache.set(key, entry)
+      getFeedCache().set(key, entry)
       return entry
     }
     const text = await res.text()
     const events = parseIcsCalendar(text, source.id, source.label, winStart, winEnd)
     const entry: CachedFeed = { fetchedAt: Date.now(), events, status: 'ok' }
-    feedCache.set(key, entry)
+    getFeedCache().set(key, entry)
     return entry
   } catch (err) {
     const entry: CachedFeed = {
@@ -434,7 +436,7 @@ async function fetchIcsFeed(
       status: 'error',
       detail: (err as Error).message,
     }
-    feedCache.set(key, entry)
+    getFeedCache().set(key, entry)
     return entry
   }
 }
@@ -450,7 +452,7 @@ async function fetchCalDavEvents(
   force = false
 ): Promise<CachedFeed> {
   const key = `caldav:${sourceId}`
-  const prev = feedCache.get(key)
+  const prev = getFeedCache().get(key)
   if (!force && prev && Date.now() - prev.fetchedAt < CACHE_TTL_MS) return prev
 
   const b64 = Buffer.from(`${username}:${password.replace(/\s+/g, '')}`).toString('base64')
@@ -501,7 +503,7 @@ async function fetchCalDavEvents(
           events.push(...parseIcsCalendar(xml, sourceId, sourceLabel, winStart, winEnd))
         }
         const entry: CachedFeed = { fetchedAt: Date.now(), events, status: 'ok' }
-        feedCache.set(key, entry)
+        getFeedCache().set(key, entry)
         return entry
       }
     } catch (err) {
@@ -519,7 +521,7 @@ async function fetchCalDavEvents(
         ? 'Google requires Secret .ics URL (paste in Calendar tab)'
         : lastErr || `HTTP ${lastStatus}`,
   }
-  feedCache.set(key, entry)
+  getFeedCache().set(key, entry)
   return entry
 }
 
@@ -593,7 +595,7 @@ async function tryPutCalDavEvent(ev: CalendarEventItem): Promise<string | null> 
           5500
         )
         if (res.status === 201 || res.status === 204 || res.status === 200) {
-          feedCache.clear()
+          getFeedCache().clear()
           return tgt.label
         }
       } catch {}
@@ -803,7 +805,7 @@ export async function calendarSaveSourceHandler(req: Request, res: ExpressRespon
 
   const list = loadCustomSources()
   saveCustomSources([...list, entry])
-  feedCache.clear()
+  getFeedCache().clear()
   res.json({ ok: true, source: { id: entry.id, label: entry.label, kind: entry.kind, enabled: true } })
 }
 
@@ -811,6 +813,6 @@ export function calendarDeleteSourceHandler(req: Request, res: ExpressResponse):
   const id = String(req.params.id ?? '').trim()
   const list = loadCustomSources().filter((s) => s.id !== id)
   saveCustomSources(list)
-  feedCache.clear()
+  getFeedCache().clear()
   res.json({ ok: true })
 }

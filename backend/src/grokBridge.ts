@@ -1,16 +1,23 @@
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { getBaseDataDir, getCurrentTenantId, getTenantDataDir, getTenantFile, isHostedMode } from './tenants.ts'
 import { paginateText } from './o3Bridge.ts'
 import { syncGrokSessionMarkdown, removeGrokSessionMarkdown } from './markdownSync.ts'
 
-const STATE_DIR = join(homedir(), '.cc-g2')
-const ENV_FILE = join(STATE_DIR, 'grok.env')
-const CHATS_FILE = join(STATE_DIR, 'grok-chats.json')
+const envFile = () => join(getBaseDataDir(), 'grok.env')
+const chatsFile = () => getTenantFile('grok-chats.json')
 const XAI_URL = 'https://api.x.ai/v1/responses'
 const DEFAULT_MODEL = process.env.GROK_MODEL ?? 'grok-4.7'
+
+const HOSTED_HUD_SYSTEM_PROMPT =
+  'You are Grok on an Even Realities G2 smart glasses HUD ' +
+  '(44 chars wide, 8 lines per page). Give direct, clear, factual answers. ' +
+  'Use web_search and x_search whenever current events, live X posts, ' +
+  'prices, scores, or recent info help. Plain text only: NO markdown ' +
+  'headers, NO bold asterisks, NO tables, and NO raw URLs unless asked. ' +
+  'Keep answers concise (1 to 3 short paragraphs) unless asked for depth.'
 
 const HUD_SYSTEM_PROMPT =
   'You are Grok on Chad\'s Even Realities G2 smart glasses HUD ' +
@@ -45,8 +52,9 @@ function loadApiKey(): string {
   ).trim()
   if (fromEnv) return fromEnv
   try {
-    if (existsSync(ENV_FILE)) {
-      const raw = readFileSync(ENV_FILE, 'utf8')
+    const ef = envFile()
+    if (existsSync(ef)) {
+      const raw = readFileSync(ef, 'utf8')
       for (const ln of raw.split(/\r?\n/)) {
         const m = ln.match(
           /^\s*(?:XAI_API_KEY|GROK_API_KEY)\s*=\s*["']?([^"'\s]+)["']?/
@@ -60,21 +68,30 @@ function loadApiKey(): string {
 
 function loadSessionsFromDisk(): GrokSession[] {
   try {
-    if (existsSync(CHATS_FILE)) {
-      const parsed = JSON.parse(readFileSync(CHATS_FILE, 'utf8'))
+    const cf = chatsFile()
+    if (existsSync(cf)) {
+      const parsed = JSON.parse(readFileSync(cf, 'utf8'))
       if (Array.isArray(parsed)) return parsed as GrokSession[]
     }
   } catch {}
   return []
 }
 
-let sessions: GrokSession[] = loadSessionsFromDisk()
+const sessionsByTenant = new Map<string, GrokSession[]>()
+function getSessions(): GrokSession[] {
+  const tid = getCurrentTenantId()
+  let list = sessionsByTenant.get(tid)
+  if (!list) { list = loadSessionsFromDisk(); sessionsByTenant.set(tid, list) }
+  return list
+}
+function setSessions(list: GrokSession[]): void { sessionsByTenant.set(getCurrentTenantId(), list) }
 
 function saveSessionsToDisk(): void {
   try {
-    mkdirSync(STATE_DIR, { recursive: true })
-    writeFileSync(CHATS_FILE, JSON.stringify(sessions.slice(0, 50), null, 2))
-    if (sessions[0]) syncGrokSessionMarkdown(sessions[0])
+    const list = getSessions()
+    getTenantDataDir()
+    writeFileSync(chatsFile(), JSON.stringify(list.slice(0, 50), null, 2))
+    if (list[0] && !isHostedMode()) syncGrokSessionMarkdown(list[0])
   } catch (err) {
     console.error('[grok] failed saving chats:', err)
   }
@@ -143,7 +160,7 @@ async function callResponsesApi(
       content: m.text,
     }))
     input = [
-      { role: 'system', content: HUD_SYSTEM_PROMPT },
+      { role: 'system', content: isHostedMode() ? HOSTED_HUD_SYSTEM_PROMPT : HUD_SYSTEM_PROMPT },
       ...history,
       { role: 'user', content: prompt },
     ]
@@ -203,6 +220,7 @@ function summarize(s: GrokSession) {
 }
 
 export function grokStatusHandler(_req: Request, res: Response): void {
+  const sessions = getSessions()
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
   res.json({
     ok: true,
@@ -213,7 +231,7 @@ export function grokStatusHandler(_req: Request, res: Response): void {
 }
 
 export function grokGetSessionHandler(req: Request, res: Response): void {
-  const s = sessions.find((x) => x.id === req.params.id)
+  const s = getSessions().find((x) => x.id === req.params.id)
   if (!s) {
     res.status(404).json({ error: 'session_not_found' })
     return
@@ -223,17 +241,20 @@ export function grokGetSessionHandler(req: Request, res: Response): void {
 
 export function grokDeleteSessionHandler(req: Request, res: Response): void {
   const id = String(req.params.id ?? '')
-  const before = sessions.length
-  sessions = sessions.filter((x) => x.id !== id)
-  if (sessions.length !== before) saveSessionsToDisk()
+  const cur = getSessions()
+  const before = cur.length
+  const next = cur.filter((x) => x.id !== id)
+  setSessions(next)
+  if (next.length !== before) saveSessionsToDisk()
   removeGrokSessionMarkdown(id)
-  res.json({ ok: before !== sessions.length })
+  res.json({ ok: before !== next.length })
 }
 
 export async function grokAskHandler(
   req: Request,
   res: Response
 ): Promise<void> {
+  const sessions = getSessions()
   const text = String(req.body?.text ?? '').trim()
   const requestedId = req.body?.sessionId
     ? String(req.body.sessionId).trim()
@@ -330,5 +351,5 @@ export async function grokAskHandler(
 }
 
 export function listAllGrokSessionsForSync(): GrokSession[] {
-  return sessions
+  return getSessions()
 }

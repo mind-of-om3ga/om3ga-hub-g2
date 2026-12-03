@@ -1,3 +1,4 @@
+import { getCurrentTenantId } from './tenants.ts'
 import type { Response } from 'express'
 import type { TranscriptEvent } from './sessions/store.ts'
 
@@ -29,6 +30,7 @@ export type SseEvent =
 type Subscriber = {
   res: Response
   channel: string
+  tenantId: string
 }
 
 export class SseHub {
@@ -49,7 +51,7 @@ export class SseHub {
     }, 15_000)
   }
 
-  subscribe(channel: string, res: Response): () => void {
+  subscribe(channel: string, res: Response, tenantId = getCurrentTenantId()): () => void {
     res.setHeader('Content-Type', 'text/event-stream')
     res.setHeader('Cache-Control', 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
@@ -57,7 +59,7 @@ export class SseHub {
     res.flushHeaders?.()
     res.write('retry: 3000\n\n')
 
-    const sub: Subscriber = { res, channel }
+    const sub: Subscriber = { res, channel, tenantId }
     this.subs.add(sub)
 
     const cleanup = () => {
@@ -68,11 +70,11 @@ export class SseHub {
     return cleanup
   }
 
-  publishTranscript(sessionId: string, event: TranscriptEvent): void {
+  publishTranscript(sessionId: string, event: TranscriptEvent, tenantId = getCurrentTenantId()): void {
     const payload: SseEvent = { kind: 'transcript', sessionId, event }
     const data = `data: ${JSON.stringify(payload)}\n\n`
     for (const sub of this.subs) {
-      if (sub.channel === `session:${sessionId}` || sub.channel === '*') {
+      if (sub.tenantId === tenantId && (sub.channel === `session:${sessionId}` || sub.channel === '*')) {
         try {
           sub.res.write(data)
         } catch {
@@ -82,11 +84,11 @@ export class SseHub {
     }
   }
 
-  publishGlobal(ev: GlobalEvent): void {
+  publishGlobal(ev: GlobalEvent, tenantId = getCurrentTenantId()): void {
     const payload: SseEvent = { kind: 'global', event: ev }
     const data = `data: ${JSON.stringify(payload)}\n\n`
     for (const sub of this.subs) {
-      if (sub.channel === '*') {
+      if (sub.tenantId === tenantId && sub.channel === '*') {
         try {
           sub.res.write(data)
         } catch {

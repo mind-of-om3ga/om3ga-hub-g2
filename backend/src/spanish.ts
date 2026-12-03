@@ -1,6 +1,5 @@
 import { appendFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { getCurrentTenantId, getTenantFile } from './tenants.ts'
 import type { Request, Response } from 'express'
 
 export type CopilotLang = 'es' | 'ru' | 'zh'
@@ -16,11 +15,11 @@ export interface SpanishResult {
   ts: number
 }
 
-let latestResult: SpanishResult | null = null
+const latestResults = new Map<string, SpanishResult>()
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite'
 
 export function getLatestSpanish(): SpanishResult | null {
-  return latestResult
+  return latestResults.get(getCurrentTenantId()) ?? null
 }
 
 function parseLang(raw: unknown): CopilotLang {
@@ -135,7 +134,7 @@ export async function spanishTranslateHandler(req: Request, res: Response): Prom
         pronunciation: '',
         ts: Date.now(),
       }
-      latestResult = result
+      latestResults.set(getCurrentTenantId(), result)
       console.log(`[copilot:${lang}:them]`, text, '->', result.english)
       res.json({ ok: true, result })
       return
@@ -152,7 +151,7 @@ export async function spanishTranslateHandler(req: Request, res: Response): Prom
         pronunciation: String(parsed.tip ?? '').trim(),
         ts: Date.now(),
       }
-      latestResult = result
+      latestResults.set(getCurrentTenantId(), result)
       console.log(`[copilot:${lang}:say]`, text, '->', result.spanishPhrase)
       res.json({ ok: true, result })
       return
@@ -185,14 +184,13 @@ function pcmToWavBuffer(pcm: Buffer, sampleRate = 16000): Buffer {
   return Buffer.concat([header, pcm])
 }
 
-const CONV_LOG_PATH = join(homedir(), '.cc-g2', 'copilot-conv.log')
 
 function logConv(line: string): void {
   const stamp = new Date().toISOString()
   const msg = `[${stamp}] ${line}`
   console.log(msg)
   try {
-    appendFileSync(CONV_LOG_PATH, msg + '\n')
+    appendFileSync(getTenantFile('copilot-conv.log'), msg + '\n')
   } catch {}
 }
 

@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import type { IncomingMessage, Server } from 'node:http'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { getBaseDataDir, isHostedMode } from './tenants.ts'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
 
@@ -24,14 +24,13 @@ interface SonioxResponse {
 
 const SONIOX_WS_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 const SONIOX_MODEL = (process.env.SONIOX_MODEL ?? 'stt-rt-v6').trim() || 'stt-rt-v6'
-const CONV_LOG_PATH = join(homedir(), '.cc-g2', 'copilot-conv.log')
 
 function logConv(line: string): void {
   const msg = `[${new Date().toISOString()}] ${line}`
   console.log(msg)
-  try {
-    appendFileSync(CONV_LOG_PATH, msg + '\n')
-  } catch {}
+  if (!isHostedMode()) {
+    try { appendFileSync(join(getBaseDataDir(), 'copilot-conv.log'), msg + '\n') } catch {}
+  }
 }
 
 function parseLang(raw: string | null): CopilotLang {

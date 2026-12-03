@@ -1,7 +1,8 @@
 import 'dotenv/config'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { loadConfig, saveSettings, type SettingsUpdate } from './config.ts'
-import { bearerAuth, checkToken, extractToken } from './auth.ts'
+import { bearerAuth, extractToken, verifyAnyToken } from './auth.ts'
+import { isHostedMode } from './tenants.ts'
 import { SseHub } from './events.ts'
 import { SessionManager } from './sessions/manager.ts'
 import { truncateTranscriptForGlasses } from './sessions/store.ts'
@@ -103,7 +104,7 @@ app.use((req, res, next) => {
 })
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'cc-g2-backend' })
+  res.json({ ok: true, service: 'cc-g2-backend', hostedMode: isHostedMode() })
 })
 app.get('/api/ping', (_req, res) => {
   res.type('text/plain').send('pong')
@@ -111,6 +112,14 @@ app.get('/api/ping', (_req, res) => {
 
 const authed = express.Router()
 authed.use(bearerAuth(cfg.token))
+authed.use((req, res, next) => {
+  if (!isHostedMode()) { next(); return }
+  const blocked = ['/settings', '/sessions', '/markdown-sync', '/media']
+  if (process.env.HOSTED_O3_ENABLED !== 'true') blocked.push('/o3')
+  const hit = blocked.find((prefix) => req.path === prefix || req.path.startsWith(prefix + '/'))
+  if (hit) { res.status(403).json({ error: 'disabled_in_hosted_mode', route: hit }); return }
+  next()
+})
 
 // Transcribe uses raw-body middleware before express.json()
 authed.post(
@@ -437,7 +446,7 @@ authed.get('/media/status', mediaStatusHandler)
 authed.post('/media/control', mediaControlHandler)
 
 try {
-  syncAllMarkdownNow(listNotes(), listAllGrokSessionsForSync())
+  if (!isHostedMode()) syncAllMarkdownNow(listNotes(), listAllGrokSessionsForSync())
 } catch (err) {
   console.error('[md-sync] initial sync failed:', err)
 }
@@ -446,14 +455,14 @@ try {
 app.use('/api', authed)
 
 app.get('/api/events', (req: Request, res: Response, _next: NextFunction) => {
-  const token = extractToken(req)
-  if (!checkToken(cfg.token, token)) {
+  const auth = verifyAnyToken(cfg.token, extractToken(req))
+  if (!auth.ok) {
     res.status(401).end('unauthorized')
     return
   }
   const sessionId = String(req.query.sessionId ?? '*')
   const channel = sessionId === '*' ? '*' : `session:${sessionId}`
-  sse.subscribe(channel, res)
+  sse.subscribe(channel, res, auth.tenant?.id ?? 'default')
 })
 
 app.use((req, res) => {
@@ -465,7 +474,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`cc-g2-backend listening on http://0.0.0.0:${PORT}`)
 })
 
-const sonioxRelay = attachSonioxRelay(server, (tok) => !config.token || checkToken(tok ?? '', config.token))
+const sonioxRelay = attachSonioxRelay(server, (tok) => verifyAnyToken(cfg.token, tok).ok)
 
 function shutdown() {
   console.log('\n[shutdown] saving state and killing child CLIs...')
