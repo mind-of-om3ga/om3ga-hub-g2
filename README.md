@@ -97,6 +97,6 @@ Contributions, bug reports, and feature ideas are welcome — see [CONTRIBUTING.
 
 Licensed under the [MIT License](./LICENSE).
 
-- Upstream foundation forked from [`sam-siavoshian/claude-code-g2`](https://github.com/sam-siavoshian/claude-code-g2) (MIT License, © Saam Siavoshian).
-- Glasses screen routing and UI toolkit powered by [`even-toolkit`](https://github.com/fabioglimb/even-toolkit).
-- OM3GA HUB extensions, offline suite, voice wake, communications relay, and G2/R1 refinements © 2026 [OM3GA](https://om3ga.ai).
+- **Original Foundation (`claude-code-g2`):** Forked from [`sam-siavoshian/claude-code-g2`](https://github.com/sam-siavoshian/claude-code-g2) (MIT License, © 2026 Saam Siavoshian), which provided the original Even G2 Claude Code terminal bridge, session transcript viewer, and initial React/TypeScript + Bun repo foundation.
+- **UI Toolkit:** Glasses screen routing and UI toolkit powered by [`even-toolkit`](https://github.com/fabioglimb/even-toolkit).
+- **OM3GA Hub Suite (© 2026 OM3GA):** Built on top of that foundation by [OM3GA](https://om3ga.ai), adding the unified voice-first Hub architecture, customizable HUD and display controls (brightness Levels 1–5, Display Off with wake preserved, dual R1 Ring/temple gesture profiles, 5-tab companion phone UI), `"Hey OM3GA"` voice navigation, ClearVoice live captions with enrolled self-voice dimming, multi-language two-way Language Co-Pilot (text + spoken voice playback and phonetics), Grok and custom BYO AI routing, O3 bridge, Turn-by-Turn Navigation, Calendar, Crypto, Voice Notes with offline sync, local Mac SMS/Call and Gmail IMAP/SMTP relays, AI-guided onboarding, and the multi-tenant hosted backend (`api.om3ga.ai`).
