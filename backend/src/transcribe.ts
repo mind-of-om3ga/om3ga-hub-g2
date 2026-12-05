@@ -254,7 +254,7 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
   if (lang !== 'en') {
     try {
       const text = await transcribeForeignWithGemini(wavBuffer, lang)
-      console.log(`[transcribe:${lang}] ok:`, text)
+      if (!isHostedMode()) console.log(`[transcribe:${lang}] ok:`, text)
       res.json({ text })
       return
     } catch (err) {

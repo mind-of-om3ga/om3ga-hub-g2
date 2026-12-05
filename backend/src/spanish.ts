@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs'
-import { getCurrentTenantId, getTenantFile } from './tenants.ts'
+import { getCurrentTenantId, getTenantFile, isHostedMode } from './tenants.ts'
 import type { Request, Response } from 'express'
 
 export type CopilotLang = 'es' | 'ru' | 'zh'
@@ -135,7 +135,7 @@ export async function spanishTranslateHandler(req: Request, res: Response): Prom
         ts: Date.now(),
       }
       latestResults.set(getCurrentTenantId(), result)
-      console.log(`[copilot:${lang}:them]`, text, '->', result.english)
+      if (!isHostedMode()) console.log(`[copilot:${lang}:them]`, text, '->', result.english)
       res.json({ ok: true, result })
       return
     } else {
@@ -152,7 +152,7 @@ export async function spanishTranslateHandler(req: Request, res: Response): Prom
         ts: Date.now(),
       }
       latestResults.set(getCurrentTenantId(), result)
-      console.log(`[copilot:${lang}:say]`, text, '->', result.spanishPhrase)
+      if (!isHostedMode()) console.log(`[copilot:${lang}:say]`, text, '->', result.spanishPhrase)
       res.json({ ok: true, result })
       return
     }
@@ -186,6 +186,7 @@ function pcmToWavBuffer(pcm: Buffer, sampleRate = 16000): Buffer {
 
 
 function logConv(line: string): void {
+  if (isHostedMode()) return
   const stamp = new Date().toISOString()
   const msg = `[${stamp}] ${line}`
   console.log(msg)

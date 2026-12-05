@@ -26,11 +26,10 @@ const SONIOX_WS_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 const SONIOX_MODEL = (process.env.SONIOX_MODEL ?? 'stt-rt-v6').trim() || 'stt-rt-v6'
 
 function logConv(line: string): void {
+  if (isHostedMode()) return
   const msg = `[${new Date().toISOString()}] ${line}`
   console.log(msg)
-  if (!isHostedMode()) {
-    try { appendFileSync(join(getBaseDataDir(), 'copilot-conv.log'), msg + '\n') } catch {}
-  }
+  try { appendFileSync(join(getBaseDataDir(), 'copilot-conv.log'), msg + '\n') } catch {}
 }
 
 function parseLang(raw: string | null): CopilotLang {

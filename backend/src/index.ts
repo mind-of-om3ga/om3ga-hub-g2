@@ -262,7 +262,7 @@ const handleIncomingSms = (req: Request, res: Response) => {
     isContact: req.body?.isContact === true,
   })
   if (!item) { res.json({ ok: true, filtered: true }); return }
-  console.log('[sms] stored from', item.sender, ':', item.body)
+  if (!isHostedMode()) console.log('[sms] stored from', item.sender, ':', item.body)
   res.json({ ok: true, item })
 }
 
@@ -275,7 +275,7 @@ authed.post('/sms/reply', (req, res) => {
   const body = String(req.body?.body ?? '').trim()
   if (!body) { res.status(400).json({ error: 'empty body' }); return }
   const item = addOutgoingSms(recipient, body, displayName)
-  console.log('[sms] reply queued to', item.sender, `(${item.address}) :`, item.body)
+  if (!isHostedMode()) console.log('[sms] reply queued to', item.sender, `(${item.address}) :`, item.body)
   res.json({ ok: true, item })
 })
 
@@ -286,7 +286,7 @@ authed.get('/sms/pending', (req, res) => {
   }
   const raw = popPendingOutgoingSms()
   const item = raw ? { ...raw, recipient: raw.address || raw.sender } : null
-  if (item) console.log('[sms] handing queued reply to mac-relay:', item.address, item.body)
+  if (item && !isHostedMode()) console.log('[sms] handing queued reply to mac-relay:', item.address, item.body)
   res.json({ item })
 })
 
@@ -312,7 +312,7 @@ const handleIncomingCall = (req: Request, res: Response) => {
     isContact: req.body?.isContact === true,
   })
   if (!item) { res.json({ ok: true, filtered: true }); return }
-  console.log('[calls] incoming call from', item.caller, 'contact=', item.isContact)
+  if (!isHostedMode()) console.log('[calls] incoming call from', item.caller, 'contact=', item.isContact)
   const st = (item.status || '').toLowerCase()
   const isFresh = Date.now() - item.ts < 120_000
   if (st === 'ringing' || st === 'incoming' || (st !== 'outgoing' && st !== 'answered' && st !== 'dismissed' && isFresh)) {
@@ -353,7 +353,7 @@ authed.post('/notes', (req, res) => {
     return
   }
   const item = addNote(subject || 'Voice Note', body || subject)
-  console.log('[notes] saved:', item.subject)
+  if (!isHostedMode()) console.log('[notes] saved:', item.subject)
   res.json({ ok: true, note: item })
 })
 
