@@ -12,6 +12,25 @@ let unsubscribe: (() => void) | null = null
 let hwOpen = false
 let fgActive = false
 let bgTap: ((pcm: Uint8Array) => void) | null = null
+// Page-lifecycle emergency release: the Even app can dismiss the WebView without
+// unmounting React, so this closes the G2 BLE mic from pagehide/visibility events.
+export async function emergencyReleaseAudio(): Promise<void> {
+  try {
+    fgActive = false
+    bgTap = null
+    cvTap = null
+    if (!hwOpen) return
+    unsubscribe?.()
+    unsubscribe = null
+    hwOpen = false
+    const bridge = await Promise.race([
+      getBridge(),
+      new Promise<null>((r) => setTimeout(() => r(null), 800)),
+    ])
+    if (bridge) await bridge.audioControl(false)
+  } catch {}
+}
+
 export interface AudioFrameMeta {
   speakerRole?: string
   direction?: number | null

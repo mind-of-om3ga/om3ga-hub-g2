@@ -91,6 +91,7 @@ import {
   clearCopilotConversationHistory,
 } from '../copilotConversationClient'
 import { OM3GA_CONFIG } from '../om3gaConfig'
+import { BiometricConsentModal } from './BiometricConsentModal'
 import {
   isDisplayOff,
   setDisplayOff,
@@ -146,7 +147,7 @@ function HomeBrightnessBar() {
   const appState = useAppState()
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    void refreshVoiceprintStatus()
     const u1 = subscribeHubConfig(() => setTick((n) => n + 1))
     const u2 = subscribeDisplayState(() => setTick((n) => n + 1))
     const u3 = subscribeClearVoice(() => setTick((n) => n + 1))
@@ -219,7 +220,7 @@ function DisplayBrightnessCard() {
   const appState = useAppState()
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    void refreshVoiceprintStatus()
     const u1 = subscribeHubConfig(() => setTick((n) => n + 1))
     const u2 = subscribeDisplayState(() => setTick((n) => n + 1))
     const u3 = subscribeClearVoice(() => setTick((n) => n + 1))
@@ -481,18 +482,16 @@ function HomeClearVoiceStatus() {
   const appState = useAppState()
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    void refreshVoiceprintStatus()
     return subscribeClearVoice(() => setTick((n) => n + 1))
   }, [appState.connection, appState.backendUrl, appState.hostedMode])
   const cv = getClearVoiceState()
   return (
     <div className="flex flex-wrap items-center gap-2 mt-1">
       <Badge>{cv.active ? '● LIVE' : '○ Ready'}</Badge>
-      {!appState.hostedMode && (
-        <Badge>
-          {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
-        </Badge>
-      )}
+      <Badge>
+        {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
+      </Badge>
     </div>
   )
 }
@@ -501,8 +500,9 @@ function ClearVoiceFullScreen() {
   const appState = useAppState()
   const [, setTick] = useState(0)
   const [showAdv, setShowAdv] = useState(false)
+  const [showVpConsent, setShowVpConsent] = useState(false)
   useEffect(() => {
-    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    void refreshVoiceprintStatus()
     const unsubCv = subscribeClearVoice(() => setTick((n) => n + 1))
     const unsubCfg = subscribeHubConfig(() => setTick((n) => n + 1))
     return () => { unsubCv(); unsubCfg() }
@@ -538,15 +538,36 @@ function ClearVoiceFullScreen() {
       <ClearVoiceDimRow />
 
       {/* Own-Voice Voiceprint */}
-      {appState.hostedMode ? (
+      {appState.hostedMode && !cv.voiceprintRegionAllowed ? (
         <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="text-[18px] font-bold">Your Voice Profile</div>
-            <Badge>Self-Hosted Only</Badge>
+            <Badge>Not Available in Your Region</Badge>
           </div>
           <div className="text-[14px] text-text-dim leading-snug">
-            Voiceprint enrollment is disabled on the hosted server (api.om3ga.ai) so OM3GA never collects or stores biometric voice data. ClearVoice live captions still work normally; self-voice dimming is available when connected to your own self-hosted backend.
+            Voice Profile is not available in your region. ClearVoice live captions work normally without it.
           </div>
+        </div>
+      ) : appState.hostedMode && !cv.voiceprintConsentAt ? (
+        <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[18px] font-bold">Your Voice Profile</div>
+            <Badge>Consent Required</Badge>
+          </div>
+          <div className="text-[14px] text-text-dim leading-snug">
+            Own-voice dimming is available on the hosted server with your explicit biometric consent.
+            A mathematical voiceprint is created from short samples you record; the raw audio is never
+            stored, your voiceprint is never sold, shared, or used to train AI, and you can permanently
+            delete it at any time.
+          </div>
+          <Button
+            variant="highlight"
+            size="default"
+            className="w-full min-h-[48px] text-[16px] font-semibold"
+            onClick={() => setShowVpConsent(true)}
+          >
+            Review &amp; Sign Biometric Consent
+          </Button>
         </div>
       ) : (
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
@@ -574,28 +595,39 @@ function ClearVoiceFullScreen() {
             : 'Record a 6-second sample through your glasses so your own voice dims automatically.'}
         </div>
 
+        {appState.hostedMode && (
+          <div className="text-[13px] text-text-dim leading-snug">
+            {cv.voiceprintSamples > 0 && cv.voiceprintEnrolledAt
+              ? `Enrolled ${new Date(cv.voiceprintEnrolledAt).toLocaleDateString()} · `
+              : ''}
+            Biometric consent signed{cv.voiceprintConsentAt ? ` ${new Date(cv.voiceprintConsentAt).toLocaleDateString()}` : ''} · stored encrypted · never shared or used for AI training
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <Button
             variant="secondary"
             size="default"
             className="flex-1 min-h-[48px] text-[16px] font-semibold"
-            disabled={cv.voiceprintEnrolling}
+            disabled={cv.voiceprintEnrolling || (appState.hostedMode && !cv.voiceprintHostedEnabled)}
             onClick={() => void enrollSelfVoiceprint(false)}
           >
-            {cv.voiceprintEnrolling
-              ? `Recording ${cv.voiceprintCountdown}s...`
-              : cv.voiceprintSamples > 0
-                ? 'Add Sample (+6s)'
-                : 'Enroll Voice (6s)'}
+            {appState.hostedMode && !cv.voiceprintHostedEnabled
+              ? 'Enrollment Opening Soon'
+              : cv.voiceprintEnrolling
+                ? `Recording ${cv.voiceprintCountdown}s...`
+                : cv.voiceprintSamples > 0
+                  ? 'Add Sample (+6s)'
+                  : 'Enroll Voice (6s)'}
           </Button>
           {cv.voiceprintSamples > 0 && !cv.voiceprintEnrolling && (
             <Button
-              variant="ghost"
+              variant="danger"
               size="default"
               className="min-h-[48px]"
               onClick={() => void clearSelfVoiceprint()}
             >
-              Reset
+              Delete Voice Profile
             </Button>
           )}
         </div>
@@ -630,6 +662,14 @@ function ClearVoiceFullScreen() {
         )}
       </div>
       )}
+
+      <BiometricConsentModal
+        open={showVpConsent}
+        onClose={(signed) => {
+          setShowVpConsent(false)
+          if (signed) void refreshVoiceprintStatus()
+        }}
+      />
 
       {/* Room Noise & Display Options */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">

@@ -1,5 +1,5 @@
 # OM3GA HUB (Even Realities G2) — Hosted & AI Setup Guide
-Developer: Om3ga AI LLC | App ID: ai.om3ga.fboterminal
+Developer: Om3ga.AI LLC | App ID: ai.om3ga.fboterminal
 Hosted Backend: https://api.om3ga.ai
 Privacy Policy: https://www.om3ga.ai/hub/privacy
 GitHub: https://github.com/mind-of-om3ga/om3ga-hub-g2
@@ -39,7 +39,7 @@ Act as a patient 1-on-1 onboarding coach for a non-technical user on Even Realit
 - **Brightness (Levels 1–5) & Display Off:** Adjust in Settings or via voice (`"set brightness to level 3"`, `"dim/brighten the glasses"`, `"turn display off"` — wake via `2tap` ring, tap temple, or opt-in `"Hey Omega"`).
 - **ClearVoice & Clear View:** Live captions on your G2 lenses (`2tap` ring or tap Stop to exit). Clear View places 4 caption lines in the lower lenses for natural eye contact. `Flip 180°` enables phone-on-table mode. Room Gate presets: `Wide` (quiet), `Table` (Normal default), `Tight` (noisy). ClearVoice and Language Co-Pilot are communication convenience tools, not medical devices or hearing aids.
 - **Voice Wake (`"Hey Omega"`):** Optional hands-free launcher that can be toggled on or off anytime in Settings. Microphone capture is designed for on-demand use after in-app consent unless you explicitly enable Voice Wake.
-- **Dim Own Voice (Self-Hosted Only):** Optional local voiceprint dimming is disabled on `https://api.om3ga.ai` (Om3ga AI LLC does not collect or store biometric voiceprints on hosted servers) and is available only on self-hosted backends.
+- **Dim Own Voice (Self-Hosted Only):** Optional local voiceprint dimming is disabled on `https://api.om3ga.ai` (Om3ga.AI LLC does not collect or store biometric voiceprints on hosted servers) and is available only on self-hosted backends.
 - **Hosted Privacy Summary:** Audio streamed to `https://api.om3ga.ai` is forwarded pass-through for transcription/translation and discarded immediately—never saved to disk or written to production logs. Full policy: `https://www.om3ga.ai/hub/privacy`.
 - **Automatic Offline Fallback:** If cell/Wi-Fi drops, ClearVoice (`LOCAL`), Language Co-Pilot, Local Notes, Crypto/Weather, and cached Calendar/Email/Messages stay usable without crashing.
 

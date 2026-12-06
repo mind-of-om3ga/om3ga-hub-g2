@@ -332,4 +332,28 @@ if (ug) {
     fs.writeFileSync(ug, usrc)
   }
 }
+const ka = path.resolve('node_modules/even-toolkit/dist/glasses/keep-alive.js')
+if (fs.existsSync(ka)) {
+  let ksrc = fs.readFileSync(ka, 'utf8')
+  if (!ksrc.includes('om3ga-lifecycle')) {
+    ksrc = ksrc.replace(
+      "export function activateKeepAlive(lockName = 'evenglass_keep_alive') {",
+      "let __om3gaLastLockName = 'evenglass_keep_alive';\nexport function activateKeepAlive(lockName = 'evenglass_keep_alive') {\n    if (audioCtx) return; // om3ga-lifecycle: never double-activate\n    __om3gaLastLockName = lockName;"
+    )
+    ksrc += `// om3ga-lifecycle: release the silent AudioContext + web lock when the host
+// dismisses or suspends the WebView; re-arm when it becomes visible again.
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => { try { deactivateKeepAlive(); } catch {} });
+    document.addEventListener('visibilitychange', () => {
+        try {
+            if (document.hidden) deactivateKeepAlive();
+            else activateKeepAlive(__om3gaLastLockName);
+        } catch {}
+    });
+}
+`
+    fs.writeFileSync(ka, ksrc)
+  }
+}
+
 console.log('[apply-ring-patches] Applied ring, brightness, display-off, and Clear Voice multi-row patches.')

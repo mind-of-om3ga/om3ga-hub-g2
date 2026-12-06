@@ -306,22 +306,68 @@ export async function transcribeClearVoiceAudio(
   }
 }
 
-export async function fetchVoiceprintStatus(): Promise<{
+export interface VoiceprintStatusInfo {
   ok: boolean
   modelLoaded: boolean
   samples: number
-}> {
+  hostedEnabled: boolean
+  policyVersion: string | null
+  consent: { agreedAt: number; policyVersion: string } | null
+  enrolledAt: number | null
+  voiceEnrollmentAllowed: boolean
+  voiceEnrollmentReason: string | null
+}
+
+export async function fetchVoiceprintStatus(): Promise<VoiceprintStatusInfo> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 4500)
   try {
     const res = await authFetch('/api/voiceprint/status', { signal: ctl.signal })
     if (!res.ok) throw new Error(`voiceprint status: ${res.status}`)
-    const body = (await res.json()) as { ok?: boolean; modelLoaded?: boolean; samples?: number }
+    const body = (await res.json()) as {
+      ok?: boolean
+      modelLoaded?: boolean
+      samples?: number
+      hostedEnabled?: boolean
+      policyVersion?: string
+      consent?: { agreedAt?: number; policyVersion?: string } | null
+      enrolledAt?: number | null
+      voiceEnrollmentAllowed?: boolean
+      voiceEnrollmentReason?: string
+    }
+    const consent =
+      body.consent && typeof body.consent.agreedAt === 'number' && typeof body.consent.policyVersion === 'string'
+        ? { agreedAt: body.consent.agreedAt, policyVersion: body.consent.policyVersion }
+        : null
     return {
       ok: Boolean(body.ok),
       modelLoaded: Boolean(body.modelLoaded),
       samples: typeof body.samples === 'number' ? body.samples : 0,
+      hostedEnabled: body.hostedEnabled !== false,
+      policyVersion: typeof body.policyVersion === 'string' ? body.policyVersion : null,
+      consent,
+      enrolledAt: typeof body.enrolledAt === 'number' ? body.enrolledAt : null,
+      voiceEnrollmentAllowed: body.voiceEnrollmentAllowed !== false,
+      voiceEnrollmentReason: typeof body.voiceEnrollmentReason === 'string' ? body.voiceEnrollmentReason : null,
     }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function signBiometricConsent(policyVersion: string): Promise<{ ok: boolean; agreedAt: number }> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 6000)
+  try {
+    const res = await authFetch('/api/voiceprint/consent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agree: true, policyVersion }),
+      signal: ctl.signal,
+    })
+    if (!res.ok) throw new Error(`consent: ${res.status}`)
+    const body = (await res.json()) as { ok?: boolean; agreedAt?: number }
+    return { ok: Boolean(body.ok), agreedAt: typeof body.agreedAt === 'number' ? body.agreedAt : Date.now() }
   } finally {
     clearTimeout(timer)
   }

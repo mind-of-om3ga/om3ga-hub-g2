@@ -1,4 +1,3 @@
-import { pipeline, env } from '@huggingface/transformers'
 import type { SpanishResult } from './hubExtrasClient'
 
 export type ConnMode = 'auto' | 'phone' | 'pc'
@@ -178,7 +177,23 @@ function isAiAssetUrl(url: string): boolean {
 const nativeFetch = globalThis.fetch.bind(globalThis)
 let fetchPatched = false
 
-function ensureOfflineEnv(): void {
+// transformers.js (and its 21.6MB ort wasm) is loaded ONLY on demand so app boot
+// never parses or fetches it; env config is applied inside the loader before any
+// pipeline is constructed.
+let transformersReady: Promise<typeof import('@huggingface/transformers')> | null = null
+
+function loadTransformers(): Promise<typeof import('@huggingface/transformers')> {
+  if (!transformersReady) {
+    ensureFetchPatched()
+    transformersReady = import('@huggingface/transformers').then((mod) => {
+      configureOfflineEnv(mod.env)
+      return mod
+    })
+  }
+  return transformersReady
+}
+
+function ensureFetchPatched(): void {
   if (fetchPatched) return
   fetchPatched = true
 
@@ -221,7 +236,10 @@ function ensureOfflineEnv(): void {
     return res
   }
 
-  const customCache = {
+  installCustomCache()
+}
+
+const customCache = {
     async match(request: Request | string): Promise<Response | undefined> {
       const url = keyOf(request)
       const hit =
@@ -240,8 +258,15 @@ function ensureOfflineEnv(): void {
         response.headers.get('Content-Type') || 'application/octet-stream'
       await idbSet(url, { body: buf, status: response.status, contentType: ct })
     },
-  }
+}
 
+function installCustomCache(): void {
+  // cache object is module-level above; nothing to do beyond fetch patching
+}
+
+type TransformersEnv = (typeof import('@huggingface/transformers'))['env']
+
+function configureOfflineEnv(env: TransformersEnv): void {
   env.allowLocalModels = false
   env.useBrowserCache = false
   env.useCustomCache = true
@@ -258,7 +283,7 @@ let esToEnPipe: unknown = null
 let preloadRunning: Promise<boolean> | null = null
 
 async function getAsr(onProg?: (p: number) => void): Promise<any> {
-  ensureOfflineEnv()
+  const { pipeline } = await loadTransformers()
   if (!asrPipe) {
     asrPipe = await pipeline(
       'automatic-speech-recognition',
@@ -277,7 +302,7 @@ async function getAsr(onProg?: (p: number) => void): Promise<any> {
 }
 
 async function getEnEs(onProg?: (p: number) => void): Promise<any> {
-  ensureOfflineEnv()
+  const { pipeline } = await loadTransformers()
   if (!enToEsPipe) {
     enToEsPipe = await pipeline('translation', 'Xenova/opus-mt-en-es', {
       dtype: 'q8',
@@ -292,7 +317,7 @@ async function getEnEs(onProg?: (p: number) => void): Promise<any> {
 }
 
 async function getEsEn(onProg?: (p: number) => void): Promise<any> {
-  ensureOfflineEnv()
+  const { pipeline } = await loadTransformers()
   if (!esToEnPipe) {
     esToEnPipe = await pipeline('translation', 'Xenova/opus-mt-es-en', {
       dtype: 'q8',
@@ -313,7 +338,7 @@ export async function preloadOfflineModels(): Promise<boolean> {
   if (preloadRunning) return preloadRunning
   preloadRunning = (async () => {
     try {
-      ensureOfflineEnv()
+      ensureFetchPatched()
       const existingCount = await idbCount()
       const silentWarm = existingCount >= 12
       if (!silentWarm) {
@@ -384,7 +409,8 @@ export async function preloadOfflineModels(): Promise<boolean> {
 export function startOfflineAutoEngine(
   getBackendUrl: () => string | null
 ): () => void {
-  ensureOfflineEnv()
+  ensureFetchPatched()
+  const startedAt = Date.now()
   let stopped = false
 
   let failStreak = 0
@@ -426,6 +452,8 @@ export function startOfflineAutoEngine(
 
   async function maybeAutoCache(): Promise<void> {
     if (stopped) return
+    // Keep boot light on iOS WKWebView: never warm models in the first 20s.
+    if (Date.now() - startedAt < 20_000) return
     if (modelState === 'ready' && asrPipe && enToEsPipe && esToEnPipe) return
     const cachedBlobs = await idbCount()
     if (cachedBlobs >= 12 || pcReachable || navigator.onLine) {
@@ -433,7 +461,7 @@ export function startOfflineAutoEngine(
     }
   }
 
-  void probePc().then(() => maybeAutoCache())
+  void probePc()
 
   const probeIv = setInterval(() => {
     void probePc()

@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Om3ga Hub</title>
+    <script>
+      // Boot-crash painter: lives outside the ES-module graph so module-evaluation
+      // failures (which never reach React or in-app handlers) still paint an error
+      // instead of leaving a blank screen inside the Even app WebView.
+      (function () {
+        function paint(msg) {
+          try {
+            var r = document.getElementById('root')
+            if (!r || (r.innerText && r.innerText.trim())) return
+            r.innerHTML = '<pre style="padding:16px;color:#dc2626;font-size:13px;white-space:pre-wrap;font-family:monospace">OM3GA Hub failed to start:\n' +
+              String(msg).replace(/[<>&]/g, function (c) { return c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&amp;' }).slice(0, 900) +
+              '\n\nForce-close the Even app and reopen. If it repeats, update or reinstall Om3ga Hub.</pre>'
+          } catch (e) {}
+        }
+        window.addEventListener('error', function (e) { paint(e.message || e.error || 'unknown error') })
+        window.addEventListener('unhandledrejection', function (e) { paint((e.reason && (e.reason.stack || e.reason.message)) || e.reason || 'unhandled rejection') })
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

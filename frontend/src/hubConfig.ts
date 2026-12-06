@@ -303,7 +303,7 @@ const DEFAULT_PREFS: HubPreferences = {
   connectionOverridesEnabled: false,
   widgetShadeEnabled: true,
   enabledShadeWidgets: ['clearvoice', 'media', 'calendar', 'crypto'],
-  voiceWakeEnabled: false,
+  voiceWakeEnabled: true,
   quickOmegaCommands: false,
   voiceWakeDefaultedV2: true,
   clearVoiceShadeDefaulted: true,
@@ -397,7 +397,7 @@ function loadPrefs(): HubPreferences {
         }
         return cleaned
       })(),
-      voiceWakeEnabled: parsed.voiceWakeDefaultedV2 ? Boolean(parsed.voiceWakeEnabled) : false,
+      voiceWakeEnabled: parsed.voiceWakeDefaultedV2 ? Boolean(parsed.voiceWakeEnabled) : true,
       quickOmegaCommands: Boolean(parsed.quickOmegaCommands),
       voiceWakeDefaultedV2: true,
       clearVoiceShadeDefaulted: true,

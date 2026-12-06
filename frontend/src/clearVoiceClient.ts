@@ -4,6 +4,7 @@ import {
   fetchVoiceprintStatus,
   enrollVoiceprintAudio,
   clearVoiceprintProfile,
+  signBiometricConsent,
 } from './api'
 import {
   isGlassesMicActive,
@@ -19,6 +20,7 @@ import {
   validateBrightnessForClearVoice,
   type DisplayBrightnessLevel,
 } from './displayState'
+import { store } from './store'
 
 export type ClearVoiceGate = 'wide' | 'table' | 'tight'
 
@@ -56,6 +58,11 @@ export interface ClearVoiceState {
   voiceprintEnrolling: boolean
   voiceprintCountdown: number
   voiceprintMessage: string
+  voiceprintConsentAt: number | null
+  voiceprintEnrolledAt: number | null
+  voiceprintHostedEnabled: boolean
+  voiceprintRegionAllowed: boolean
+  voiceprintRegionReason: string | null
   clearView: boolean
   saveOnExit: boolean
   selectedAction: 0 | 1 | 2 | 3 | 4
@@ -191,6 +198,12 @@ let voiceprintModelLoaded = voiceprintSamples > 0
 let voiceprintEnrolling = false
 let voiceprintCountdown = 0
 let voiceprintMessage = ''
+let vpConsentAt: number | null = null
+let vpPolicyVersion = 'vp-2026-12-06'
+let vpHostedEnabled = true
+let vpEnrolledAt: number | null = null
+let vpRegionAllowed = true
+let vpRegionReason: string | null = null
 let vpRetryTimer: ReturnType<typeof setTimeout> | null = null
 let selfSkippedCount = 0
 let statusFlash = ''
@@ -307,6 +320,11 @@ export function getClearVoiceState(): ClearVoiceState {
     voiceprintEnrolling,
     voiceprintCountdown,
     voiceprintMessage,
+    voiceprintConsentAt: vpConsentAt,
+    voiceprintEnrolledAt: vpEnrolledAt,
+    voiceprintHostedEnabled: vpHostedEnabled,
+    voiceprintRegionAllowed: vpRegionAllowed,
+    voiceprintRegionReason: vpRegionReason,
     clearView: settings.clearView,
     saveOnExit: settings.saveOnExit,
     selectedAction,
@@ -392,6 +410,12 @@ export async function refreshVoiceprintStatus(attempt = 0): Promise<void> {
     const st = await fetchVoiceprintStatus()
     voiceprintModelLoaded = st.modelLoaded
     voiceprintSamples = st.samples
+    vpConsentAt = st.consent?.agreedAt ?? null
+    if (st.policyVersion) vpPolicyVersion = st.policyVersion
+    vpHostedEnabled = st.hostedEnabled
+    vpEnrolledAt = st.enrolledAt
+    vpRegionAllowed = st.voiceEnrollmentAllowed
+    vpRegionReason = st.voiceEnrollmentReason
     writeCachedVpSamples(st.samples)
     emit()
   } catch {
@@ -405,8 +429,43 @@ export async function refreshVoiceprintStatus(attempt = 0): Promise<void> {
   }
 }
 
+export async function signVoiceprintConsent(): Promise<boolean> {
+  try {
+    const r = await signBiometricConsent(vpPolicyVersion)
+    if (r.ok) {
+      vpConsentAt = r.agreedAt
+      voiceprintMessage = ''
+      emit()
+      void refreshVoiceprintStatus()
+      return true
+    }
+    voiceprintMessage = 'Consent not recorded - please try again.'
+    emit()
+    return false
+  } catch (err) {
+    voiceprintMessage = `Consent failed: ${(err as Error).message || 'network error'}`
+    emit()
+    return false
+  }
+}
+
 export async function enrollSelfVoiceprint(reset = false): Promise<boolean> {
   if (voiceprintEnrolling) return false
+  if (store.getState().hostedMode && !vpRegionAllowed) {
+    voiceprintMessage = 'Voice Profile is not available in your region. ClearVoice live captions work normally without it.'
+    emit()
+    return false
+  }
+  if (store.getState().hostedMode && !vpHostedEnabled) {
+    voiceprintMessage = 'Hosted voice profiles are not open yet - coming soon.'
+    emit()
+    return false
+  }
+  if (store.getState().hostedMode && !vpConsentAt) {
+    voiceprintMessage = 'Signed biometric consent is required first - tap Review & Sign Biometric Consent.'
+    emit()
+    return false
+  }
   if (isGlassesMicActive()) {
     voiceprintMessage = 'Glasses mic is busy — wait a second and try again.'
     emit()
@@ -467,6 +526,8 @@ export async function clearSelfVoiceprint(): Promise<void> {
     await clearVoiceprintProfile()
     voiceprintSamples = 0
     writeCachedVpSamples(0)
+    vpEnrolledAt = null
+    vpConsentAt = null
     lastSpeakerSim = null
     lastRole = 'no-vp'
     voiceprintMessage = 'Voiceprint cleared.'

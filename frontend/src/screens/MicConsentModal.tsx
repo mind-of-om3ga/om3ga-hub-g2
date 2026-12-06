@@ -33,8 +33,8 @@ export function MicConsentModal() {
         <p className="text-xs text-zinc-400 leading-relaxed">
           Audio is streamed over encrypted HTTPS/WSS to your configured backend (api.om3ga.ai or your
           self-hosted server) strictly for real-time speech transcription and is not stored or logged on
-          OM3GA hosted servers. Voiceprint dimming is disabled on hosted servers and runs locally only
-          when self-hosted.
+          OM3GA hosted servers. Optional own-voice dimming requires a separate signed biometric
+          consent in ClearVoice settings and can be permanently deleted there at any time.
         </p>
         <div className="text-xs">
           <a
