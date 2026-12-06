@@ -24,7 +24,7 @@ import {
   translateSpanish,
 } from '../hubExtrasClient'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useGlasses } from 'even-toolkit/useGlasses'
 import { appSplash } from './splash'
 import { toDisplayData, onGlassAction } from './selectors'
@@ -116,6 +116,7 @@ export function AppGlasses() {
   }, [])
   const state = useAppState()
   const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
     const appVoiceBusy =
@@ -125,12 +126,12 @@ export function AppGlasses() {
     setVoiceWakePaused(appVoiceBusy)
   }, [state.mode])
 
-    useEffect(() => {
+  useEffect(() => {
     const target = MODE_PATHS[state.mode]
-    if (target && window.location.pathname !== target) {
+    if (target && location.pathname !== target) {
       navigate(target, { replace: true })
     }
-  }, [state.mode, navigate])
+  }, [state.mode, location.pathname, navigate])
 
   const [, setTick] = useState(0)
   useEffect(() => {

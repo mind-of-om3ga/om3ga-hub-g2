@@ -260,6 +260,7 @@ export interface HubPreferences {
   widgetShadeEnabled: boolean
   enabledShadeWidgets: ShadeWidgetId[]
   voiceWakeEnabled: boolean
+  quickOmegaCommands: boolean
   voiceWakeDefaultedV2: boolean
   clearVoiceShadeDefaulted?: boolean
   widgetShadeDefaultedV2?: boolean
@@ -303,6 +304,7 @@ const DEFAULT_PREFS: HubPreferences = {
   widgetShadeEnabled: true,
   enabledShadeWidgets: ['clearvoice', 'media', 'calendar', 'crypto'],
   voiceWakeEnabled: false,
+  quickOmegaCommands: false,
   voiceWakeDefaultedV2: true,
   clearVoiceShadeDefaulted: true,
   widgetShadeDefaultedV2: true,
@@ -396,6 +398,7 @@ function loadPrefs(): HubPreferences {
         return cleaned
       })(),
       voiceWakeEnabled: parsed.voiceWakeDefaultedV2 ? Boolean(parsed.voiceWakeEnabled) : false,
+      quickOmegaCommands: Boolean(parsed.quickOmegaCommands),
       voiceWakeDefaultedV2: true,
       clearVoiceShadeDefaulted: true,
       widgetShadeDefaultedV2: true,

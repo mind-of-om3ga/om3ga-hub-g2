@@ -5,6 +5,7 @@ import {
   resolveMicConsent,
   subscribeMicConsent,
 } from '../micConsent'
+import { getHubPrefs, updateHubPrefs } from '../hubConfig'
 
 export function MicConsentModal() {
   const [pending, setPending] = useState<{ reason: string } | null>(() => getPendingMicConsent())
@@ -49,7 +50,7 @@ export function MicConsentModal() {
           <Button variant="secondary" size="sm" onClick={() => resolveMicConsent(false)}>
             Not Now
           </Button>
-          <Button variant="highlight" size="sm" onClick={() => resolveMicConsent(true)}>
+          <Button variant="highlight" size="sm" onClick={() => { resolveMicConsent(true); if (!getHubPrefs().voiceWakeEnabled) updateHubPrefs({ voiceWakeEnabled: true }) }}>
             Allow Microphone
           </Button>
         </div>

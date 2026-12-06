@@ -6,6 +6,7 @@ type HydrateCallback = (raw: string) => void
 const cache = new Map<string, string>()
 const watchers = new Map<string, Set<HydrateCallback>>()
 const dirtyKeys = new Set<string>()
+const LOCAL_ONLY_KEYS = new Set<string>(['om3ga_portfolio_api_creds_v1'])
 let serverHydrated = false
 let started = false
 
@@ -42,12 +43,16 @@ function isTriviallyEmpty(val: string | undefined | null): boolean {
 
 async function pushToServer(prefsObj: Record<string, string>): Promise<void> {
   const cfg = backendAuth()
-  if (!cfg || Object.keys(prefsObj).length === 0) return
+  const safePrefs: Record<string, string> = {}
+  for (const [k, v] of Object.entries(prefsObj)) {
+    if (!LOCAL_ONLY_KEYS.has(k)) safePrefs[k] = v
+  }
+  if (!cfg || Object.keys(safePrefs).length === 0) return
   try {
     await fetch(`${cfg.baseUrl}/api/ui-prefs`, {
       method: 'POST',
       headers: cfg.headers,
-      body: JSON.stringify({ prefs: prefsObj }),
+      body: JSON.stringify({ prefs: safePrefs }),
     })
   } catch {}
 }
@@ -82,7 +87,7 @@ export function writePersisted(key: string, value: string): void {
     }
   })()
 
-  void pushToServer({ [key]: value })
+  if (!LOCAL_ONLY_KEYS.has(key)) void pushToServer({ [key]: value })
 }
 
 export function registerPersistedKey(key: string, onHydrate: HydrateCallback): () => void {
@@ -138,6 +143,7 @@ async function hydrateFromServerIfAvailable(): Promise<void> {
     const toPushBack: Record<string, string> = {}
 
     for (const key of watchers.keys()) {
+      if (LOCAL_ONLY_KEYS.has(key)) continue
       if (dirtyKeys.has(key)) {
         const localVal = cache.get(key)
         if (localVal && !isTriviallyEmpty(localVal)) toPushBack[key] = localVal

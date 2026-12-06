@@ -102,7 +102,10 @@ assert '178.156.202.241' not in bundle, "Raw Hetzner IP leaked into public bundl
 assert 'example.com' not in bundle, "Placeholder example.com URL leaked into public bundle"
 token_hits = [
     m.group(0) for m in re.finditer(r'om3ga_[A-Za-z0-9_-]{20,}', bundle)
-    if not (re.fullmatch(r'[a-z0-9_]+', m.group(0)[6:]) and '_' in m.group(0)[6:])
+    if not (
+        re.fullmatch(r'[a-z]+(?:_[a-z0-9]+)+', m.group(0)[6:])
+        and not re.search(r'[a-z0-9]{16,}', m.group(0)[6:])
+    )
 ]
 assert not token_hits, f"Real om3ga_ bearer token leaked into public bundle ({len(token_hits)} hit(s))"
 assert not re.search(r'sk_(live|test)_[A-Za-z0-9]{16,}', bundle), "Stripe secret key leaked into public bundle"
@@ -111,7 +114,7 @@ print(f"AUDIT PASS: v{ver} | edition=public | mic_desc={len(mic['desc'])} chars 
 PY
 
 PKG="om3ga-hub-${TARGET_VER}.ehpk"
-bunx @evenrealities/evenhub-cli pack app.json dist -o "$PKG"
+bunx @evenrealities/evenhub-cli@0.2.0 pack app.json dist -o "$PKG"
 ls -lh "$PKG"
 
 if [ "$PACK_ONLY" -eq 1 ]; then
@@ -120,10 +123,10 @@ if [ "$PACK_ONLY" -eq 1 ]; then
 fi
 
 NOTES="${RELEASE_NOTES:-Om3ga Hub v${TARGET_VER} — Voice-first HUD for Even Realities G2: ClearVoice live captions, 2-way Language Co-Pilot translation, Grok AI, Notes, Navigation, Weather, Crypto & Calendar.}"
-bunx @evenrealities/evenhub-cli upload "$PKG" -m "$NOTES"
+bunx @evenrealities/evenhub-cli@0.2.0 upload "$PKG" -m "$NOTES"
 
 if [ "$PROMOTE_BETA" -eq 1 ]; then
-  bunx @evenrealities/evenhub-cli promote "$TARGET_VER" --to beta
+  bunx @evenrealities/evenhub-cli@0.2.0 promote "$TARGET_VER" --to beta
   echo "=== UPLOADED & PROMOTED SINGLE BUILD v${TARGET_VER} TO BETA FOR G2 QA ==="
 else
   echo "=== UPLOADED SINGLE BUILD v${TARGET_VER} (ready in Even Hub Portal) ==="

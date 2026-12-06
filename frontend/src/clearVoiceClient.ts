@@ -614,6 +614,13 @@ const DIM_STEP_CV_RE =
 const BRIGHTEN_STEP_CV_RE =
   /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:brighten\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+up)/i
 
+const STRICT_HEY_OMEGA_CV_RE =
+  /(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b/i
+
+function allowsCvVoiceCmd(text: string): boolean {
+  return Boolean(getHubPrefs().quickOmegaCommands) || STRICT_HEY_OMEGA_CV_RE.test(text)
+}
+
 const HALLUCINATION_RE =
   /^(\[.*\]|\(.*\)|thank you\.?|thanks for watching\.?|thanks\.?|you\.?|clear voice\.?|hey omega\.?|clear voice,\s*hey omega\.?)$/i
 
@@ -729,6 +736,7 @@ async function processNextClearVoiceJob(): Promise<void> {
     lastDimmed = spk.isSelfForDim
     if (!active || !rawText || rawText.length < 2) return
 
+    if (allowsCvVoiceCmd(rawText)) {
     if (DISPLAY_OFF_CV_RE.test(rawText)) {
       await stopClearVoice()
       setDisplayOff(true)
@@ -779,6 +787,7 @@ async function processNextClearVoiceJob(): Promise<void> {
     if (RESUME_CLEAR_VOICE_RE.test(rawText)) {
       setClearVoicePaused(false)
       return
+    }
     }
     if (frozen) return
 

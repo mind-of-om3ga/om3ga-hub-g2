@@ -1703,8 +1703,8 @@ function buildClearVoiceMultiRows(): { layoutKey: string; rows: ClearVoiceRowSpe
 
   const offlineSuffix = cv.engine === 'local' ? ' · OFFLINE' : ''
   const baseFooter = cv.frozen
-    ? `PAUSED · "OM3GA resume" · 2tap: exit${offlineSuffix}`
-    : `say "OM3GA stop" · 2tap: exit${offlineSuffix}`
+    ? `PAUSED · "Hey Omega resume" · 2tap: exit${offlineSuffix}`
+    : `say "Hey Omega stop" · 2tap: exit${offlineSuffix}`
   const footerText = cv.statusFlash ? truncate(cv.statusFlash, FULL_COLS) : baseFooter
   const W = 576
 
@@ -1870,8 +1870,8 @@ function renderClearVoiceScreen() {
   const footer = cv.statusFlash
     ? truncate(cv.statusFlash, FULL_COLS)
     : cv.frozen
-      ? `PAUSED · "OM3GA resume" · 2tap: exit`
-      : `say "OM3GA stop" · 2tap: exit`
+      ? `PAUSED · "Hey Omega resume" · 2tap: exit`
+      : `say "Hey Omega stop" · 2tap: exit`
 
   if (cv.clearView) {
     const VISIBLE = 4

@@ -51,7 +51,7 @@ export type VoiceWakeTargetScreen =
 
 
 export const VOICE_COMMANDS_LIST: readonly string[] = [
-  'Prefix all with "Hey Omega, ..."',
+  'Say "Hey Omega, ..." for every command (turn on Quick "Omega" Commands to drop "Hey" while active)',
   '── NAVIGATION & SCREENS ──',
   'Go home / Home screen (clock)',
   'Go to dashboard / Open hub',
@@ -66,6 +66,8 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   '── CLEAR VOICE ──',
   'Start Clear Voice / Live captions',
   'Stop Clear Voice',
+  'Pause / Resume (while in Clear Voice)',
+  'Stop (while in Clear Voice)',
   '── LANGUAGE CO-PILOT ──',
   'Start Copilot conversation mode',
   'Stop Copilot conversation mode',
@@ -1029,7 +1031,8 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
     }
 
     const wasArmed = Date.now() < armedUntil
-    const strictMatch = rawText.match(WAKE_WORD_RE) || rawText.match(DIRECT_VERB_WAKE_RE)
+    const quick = Boolean(getHubPrefs().quickOmegaCommands)
+    const strictMatch = rawText.match(WAKE_WORD_RE) || (quick ? rawText.match(DIRECT_VERB_WAKE_RE) : null)
     if (strictMatch) {
       setDisplayOff(false)
       const remainder = (strictMatch[1] || '').trim()

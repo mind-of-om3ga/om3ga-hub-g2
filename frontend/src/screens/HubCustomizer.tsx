@@ -20,7 +20,7 @@ import {
   subscribeMedia, refreshMediaStatus, getMediaStatus, setMediaTarget, type MediaTargetPref,
 } from '../mediaClient'
 import {
-  subscribeVoiceWake, getVoiceWakeStatus, toggleVoiceWakeFromUi,
+  subscribeVoiceWake, getVoiceWakeStatus, toggleVoiceWakeFromUi, VOICE_COMMANDS_LIST,
 } from '../voiceWakeClient'
 import {
   getClearVoiceState,
@@ -170,7 +170,7 @@ function DisplayBrightnessCard() {
         <div>
           <div className="text-normal-subtitle">Glasses Display &amp; Brightness</div>
           <div className="text-[11px] text-text-dim leading-snug">
-            Levels 1–5 (20%–100%). Say &quot;Hey OM3GA, set brightness to level 3&quot; or &quot;Hey OM3GA, turn display off&quot;.
+            Levels 1–5 (20%–100%). Say &quot;Hey Omega, set brightness to level 3&quot; or &quot;Hey Omega, turn display off&quot;.
           </div>
         </div>
         <Button
@@ -208,7 +208,7 @@ function DisplayBrightnessCard() {
 
       <div className="text-[11px] text-text-dim leading-snug">
         {off
-          ? 'Display is OFF (voice wake still listening). Double-tap R1 ring, tap temple, or say "Hey OM3GA" to wake.'
+          ? 'Display is OFF (voice wake still listening). Double-tap R1 ring, tap temple, or say "Hey Omega" to wake.'
           : cv.dimOwnVoice
             ? 'Level 1 (20%) is reserved for dimming your own voice in Clear Voice. Turn off "Dim Own Voice" to use Level 1.'
             : 'All 5 brightness levels unlocked.'}
@@ -250,11 +250,11 @@ function UserNotesCard() {
           </div>
           <div>
             <span className="font-medium text-white">Clear Voice &amp; Brightness:</span>{' '}
-            Voice commands: &quot;Hey OM3GA, run Clear Voice&quot;, &quot;OM3GA pause/resume/stop&quot;, &quot;Hey OM3GA, set brightness to level 1–5&quot;, &quot;Hey OM3GA, turn display off&quot;. Dim Own Voice (ON by default) dims your own captions and reserves Level 1 (20%) for dimming—turn Dim Own Voice OFF to unlock Level 1.
+            Voice commands: &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, pause/resume/stop&quot;, &quot;Hey Omega, set brightness to level 1–5&quot;, &quot;Hey Omega, turn display off&quot;. Dim Own Voice (ON by default) dims your own captions and reserves Level 1 (20%) for dimming—turn Dim Own Voice OFF to unlock Level 1.
           </div>
           <div>
             <span className="font-medium text-white">Display Off Wake &amp; iOS Notes:</span>{' '}
-            Display Off keeps &quot;Hey OM3GA&quot; listening; wake anytime by voice, temple tap, or R1 ring double-tap. During long sessions keep the phone screen unlocked if iOS throttles background WebView audio, and check <em>Room floor / Last peak</em> under Clear Voice for mic diagnostics.
+            Display Off keeps &quot;Hey Omega&quot; listening; wake anytime by voice, temple tap, or R1 ring double-tap. During long sessions keep the phone screen unlocked if iOS throttles background WebView audio, and check <em>Room floor / Last peak</em> under Clear Voice for mic diagnostics.
           </div>
         </div>
       )}
@@ -342,20 +342,72 @@ const OM3GA_READABLE_CSS = `
 }
 `
 
+
+function VoiceCommandsButton() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+        View All Commands
+      </Button>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[82vh] flex flex-col rounded-xl border border-white/20 bg-[#141416] text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/15 px-4 py-3">
+              <div className="text-[16px] font-bold">&quot;Hey Omega&quot; Voice Commands</div>
+              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </div>
+            <div className="overflow-y-auto px-4 py-3 space-y-1.5 text-[13px] leading-snug">
+              {VOICE_COMMANDS_LIST.map((line, i) =>
+                line.startsWith('──') ? (
+                  <div
+                    key={i}
+                    className="pt-2.5 pb-0.5 text-[11px] font-bold tracking-wide text-white/60 uppercase"
+                  >
+                    {line.replace(/──/g, '').trim()}
+                  </div>
+                ) : i === 0 ? (
+                  <div key={i} className="pb-1 text-[12px] text-white/75">
+                    {line}
+                  </div>
+                ) : (
+                  <div key={i} className="text-white/95 pl-2">
+                    • {line}
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
 function HomeClearVoiceStatus() {
   const appState = useAppState()
   const [, setTick] = useState(0)
   useEffect(() => {
-    void refreshVoiceprintStatus()
+    if (!appState.hostedMode) void refreshVoiceprintStatus()
     return subscribeClearVoice(() => setTick((n) => n + 1))
-  }, [appState.connection, appState.backendUrl])
+  }, [appState.connection, appState.backendUrl, appState.hostedMode])
   const cv = getClearVoiceState()
   return (
     <div className="flex flex-wrap items-center gap-2 mt-1">
       <Badge>{cv.active ? '● LIVE' : '○ Ready'}</Badge>
-      <Badge>
-        {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
-      </Badge>
+      {!appState.hostedMode && (
+        <Badge>
+          {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
+        </Badge>
+      )}
     </div>
   )
 }
@@ -365,10 +417,13 @@ function ClearVoiceFullScreen() {
   const [, setTick] = useState(0)
   const [showAdv, setShowAdv] = useState(false)
   useEffect(() => {
-    void refreshVoiceprintStatus()
-    return subscribeClearVoice(() => setTick((n) => n + 1))
-  }, [appState.connection, appState.backendUrl])
+    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    const unsubCv = subscribeClearVoice(() => setTick((n) => n + 1))
+    const unsubCfg = subscribeHubConfig(() => setTick((n) => n + 1))
+    return () => { unsubCv(); unsubCfg() }
+  }, [appState.connection, appState.backendUrl, appState.hostedMode])
   const cv = getClearVoiceState()
+  const quickCmd = getHubPrefs().quickOmegaCommands
   const gates: { id: ClearVoiceGate; label: string }[] = [
     { id: 'wide', label: 'Quiet' },
     { id: 'table', label: 'Normal' },
@@ -398,6 +453,17 @@ function ClearVoiceFullScreen() {
       <ClearVoiceDimRow />
 
       {/* Own-Voice Voiceprint */}
+      {appState.hostedMode ? (
+        <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[18px] font-bold">Your Voice Profile</div>
+            <Badge>Self-Hosted Only</Badge>
+          </div>
+          <div className="text-[14px] text-text-dim leading-snug">
+            Voiceprint enrollment is disabled on the hosted server (api.om3ga.ai) so OM3GA never collects or stores biometric voice data. ClearVoice live captions still work normally; self-voice dimming is available when connected to your own self-hosted backend.
+          </div>
+        </div>
+      ) : (
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[18px] font-bold">Your Voice Profile</div>
@@ -478,6 +544,7 @@ function ClearVoiceFullScreen() {
           </div>
         )}
       </div>
+      )}
 
       {/* Room Noise & Display Options */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
@@ -525,9 +592,14 @@ function ClearVoiceFullScreen() {
       {/* Voice Commands */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-1.5 text-[15px]">
         <div className="text-[17px] font-bold">Voice Commands</div>
-        <div><strong>&quot;Hey OM3GA, run Clear Voice&quot;</strong> — start</div>
-        <div><strong>&quot;OM3GA pause&quot;</strong> / <strong>&quot;OM3GA resume&quot;</strong> — freeze text</div>
-        <div><strong>&quot;OM3GA stop&quot;</strong> or double-tap temple — exit</div>
+        <div><strong>&quot;Hey Omega, start Clear Voice&quot;</strong> — start</div>
+        <div><strong>&quot;{quickCmd ? 'Omega pause' : 'Hey Omega, pause'}&quot;</strong> / <strong>&quot;{quickCmd ? 'Omega resume' : 'Hey Omega, resume'}&quot;</strong> — freeze text</div>
+        <div><strong>&quot;{quickCmd ? 'Omega stop' : 'Hey Omega, stop'}&quot;</strong> or double-tap temple — exit</div>
+        {!quickCmd && (
+          <div className="text-[13px] text-text-dim pt-1">
+            Want to drop &quot;Hey&quot; while active? Turn on <strong>Quick &quot;Omega&quot; Commands</strong> under &quot;Hey Omega&quot; Hands-Free Voice.
+          </div>
+        )}
       </div>
 
       {/* Collapsed Advanced & Diagnostics */}
@@ -681,7 +753,7 @@ function CopilotPhoneScreen() {
         <li><strong>When you speak English:</strong> Their translation appears in large print on your phone. Your glasses show <strong>YOU:</strong> (what was heard) and <strong>-&gt;</strong> (what was sent) so you can audit every line.</li>
         <li><strong>When they speak:</strong> Their English translation appears below on your glasses under <strong>THEM:</strong>.</li>
         <li><strong>Text Only is default</strong> for loud spaces. Toggle <strong>Speaker ON</strong> anytime to speak aloud (includes a 450 ms mic echo-gate so the glasses never loop the phone back).</li>
-        <li>Use <strong>Flip 180°</strong> when setting the phone on a table. Swipe on the ring/temple to scroll, or double-tap / tap <strong>Stop</strong> / say <strong>&quot;OM3GA stop&quot;</strong> to exit.</li>
+        <li>Use <strong>Flip 180°</strong> when setting the phone on a table. Swipe on the ring/temple to scroll, or double-tap / tap <strong>Stop</strong> / say <strong>&quot;Hey Omega, stop&quot;</strong> to exit.</li>
       </ul>
     </div>
   ) : null
@@ -1770,11 +1842,11 @@ export function HubCustomizerCard() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-normal-subtitle">"Hey OM3GA" Hands-Free Voice</span>
+                      <span className="text-normal-subtitle">"Hey Omega" Hands-Free Voice</span>
                       <Badge>{badgeTxt}</Badge>
                     </div>
                     <div className="text-[11px] text-text-dim leading-snug">
-                      Continuous ring-buffer G2 glasses mic listener (ON by default). Say "Hey OM3GA, open Grok", "Hey OM3GA, text wife...", "Hey OM3GA, navigate to...", or ask any question hands-free.
+                      Hands-free G2 glasses mic listener (auto-enables after mic consent). Say "Hey Omega, start Clear Voice", "Hey Omega, open Grok", "Hey Omega, text wife...", or "Hey Omega, navigate to...".
                     </div>
                   </div>
                   <Button
@@ -1784,6 +1856,29 @@ export function HubCustomizerCard() {
                   >
                     {vw.enabled ? 'ON' : 'OFF'}
                   </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                  <div>
+                    <div className="text-[12px] font-medium">Quick &quot;Omega&quot; Commands</div>
+                    <div className="text-[11px] text-text-dim leading-snug">
+                      OFF (default): always say &quot;Hey Omega, ...&quot;. ON: say &quot;Hey Omega&quot; to wake, then say &quot;Omega, ...&quot; without &quot;Hey&quot; while active (e.g. &quot;Omega pause&quot;, &quot;Omega open Grok&quot;).
+                    </div>
+                  </div>
+                  <Button
+                    variant={prefs.quickOmegaCommands ? 'secondary' : 'ghost'}
+                    size="sm"
+                    onClick={() => updateHubPrefs({ quickOmegaCommands: !prefs.quickOmegaCommands })}
+                  >
+                    {prefs.quickOmegaCommands ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                  <div className="text-[11px] text-text-dim">
+                    Full list of preprogrammed voice commands
+                  </div>
+                  <VoiceCommandsButton />
                 </div>
 
                 {vw.micError && (
