@@ -15,7 +15,8 @@ import {
 import { SseHub } from './events.ts'
 import { SessionManager } from './sessions/manager.ts'
 import { truncateTranscriptForGlasses } from './sessions/store.ts'
-import { transcribeHandler, voiceprintEnrollHandler, voiceprintStatusHandler, voiceprintClearHandler } from './transcribe.ts'
+import { transcribeHandler, voiceprintEnrollHandler, voiceprintStatusHandler, voiceprintClearHandler, voiceprintConsentHandler } from './transcribe.ts'
+import { startVoiceprintRetentionSweep } from './voiceprintStore.ts'
 import { listSms, addIncomingSms, addOutgoingSms, popPendingOutgoingSms, saveContactsMap } from './sms.ts'
 import { listCalls, addIncomingCall, dismissCall } from './calls.ts'
 import { listNotes, addNote, appendNote, deleteNote } from './notes.ts'
@@ -155,6 +156,10 @@ authed.use(express.json({ limit: '2mb' }))
 
 authed.get('/voiceprint/status', voiceprintStatusHandler)
 authed.delete('/voiceprint', voiceprintClearHandler)
+authed.post('/voiceprint/consent', voiceprintConsentHandler)
+
+// Daily biometric retention sweep (365-day inactivity + closed accounts)
+if (isHostedMode()) startVoiceprintRetentionSweep()
 
 authed.get('/usage', (_req, res) => {
   res.json(getTenantUsageSnapshot())

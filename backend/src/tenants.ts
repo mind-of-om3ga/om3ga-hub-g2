@@ -13,6 +13,8 @@ export interface TenantRecord extends TenantInfo {
   email?: string
   stripeCustomerId?: string
   stripeSubscriptionId?: string
+  billingCountry?: string
+  billingState?: string
 }
 
 const als = new AsyncLocalStorage<TenantInfo>()
@@ -65,12 +67,16 @@ export function provisionPaidTenant(opts: {
   email?: string
   stripeCustomerId?: string
   stripeSubscriptionId?: string
+  billingCountry?: string
+  billingState?: string
   label?: string
 }): { tenant: TenantRecord; token: string | null; created: boolean } {
   const list = loadRegistry(true)
   const emailNorm = (opts.email ?? '').trim().toLowerCase()
   const custId = (opts.stripeCustomerId ?? '').trim()
   const subId = (opts.stripeSubscriptionId ?? '').trim()
+  const billCountry = (opts.billingCountry ?? '').trim().toUpperCase()
+  const billState = (opts.billingState ?? '').trim().toUpperCase()
 
   const existing = list.find(
     (t) =>
@@ -83,6 +89,8 @@ export function provisionPaidTenant(opts: {
     if (emailNorm) existing.email = emailNorm
     if (custId) existing.stripeCustomerId = custId
     if (subId) existing.stripeSubscriptionId = subId
+    if (billCountry) existing.billingCountry = billCountry
+    if (billState) existing.billingState = billState
     saveRegistry(list)
     getTenantDataDir(existing.id)
     return { tenant: existing, token: null, created: false }
@@ -103,6 +111,8 @@ export function provisionPaidTenant(opts: {
     ...(emailNorm ? { email: emailNorm } : {}),
     ...(custId ? { stripeCustomerId: custId } : {}),
     ...(subId ? { stripeSubscriptionId: subId } : {}),
+    ...(billCountry ? { billingCountry: billCountry } : {}),
+    ...(billState ? { billingState: billState } : {}),
   }
   list.push(rec)
   saveRegistry(list)

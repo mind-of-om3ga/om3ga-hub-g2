@@ -5,7 +5,21 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { isHostedMode } from './tenants.ts'
+import { getCurrentTenantId, isHostedMode } from './tenants.ts'
+import {
+  VP_POLICY_VERSION,
+  deleteVoiceprint,
+  hasCurrentConsent,
+  isHostedVpEnabled,
+  loadVoiceprint,
+  readConsent,
+  revokeConsent,
+  saveVoiceprint,
+  vpAudit,
+  vpStorageReady,
+  writeConsent,
+} from './voiceprintStore.ts'
+import { VP_BLOCKED_STATES, evaluateVoiceEnrollmentRegion, type VoiceRegionDecision } from './voiceGeo.ts'
 
 const SAMPLE_RATE = 16_000
 const CHANNELS = 1
@@ -149,6 +163,8 @@ interface DaemonReply {
   durationSec?: number
   transcript?: string
   modelLoaded?: boolean
+  embedding?: number[]
+  sim?: number | null
 }
 
 interface PendingJob {
@@ -163,11 +179,11 @@ const pendingJobs = new Map<string, PendingJob>()
 function ensureWhisperDaemon(): ChildProcessWithoutNullStreams {
   if (daemonProc && !daemonProc.killed) return daemonProc
 
-  if (isHostedMode()) throw new Error('whisper_daemon_disabled_in_hosted_mode')
+  if (isHostedMode() && !isHostedVpEnabled()) throw new Error('voiceprint_daemon_disabled')
   const pyBin = join(process.cwd(), '..', '.whisper-venv', 'bin', 'python')
   const daemonScript = join(process.cwd(), 'whisper_daemon.py')
   const child = spawn(pyBin, ['-u', daemonScript], {
-    env: { ...process.env, CUDA_VISIBLE_DEVICES: '' },
+    env: { ...process.env, CUDA_VISIBLE_DEVICES: '', ...(isHostedMode() ? { VP_ONLY: '1' } : {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
 
@@ -212,8 +228,9 @@ function ensureWhisperDaemon(): ChildProcessWithoutNullStreams {
   return child
 }
 
-// Pre-warm immediately when server boots
+// Pre-warm immediately when server boots (hosted: slim voiceprint-only daemon when enabled)
 if (!isHostedMode()) ensureWhisperDaemon()
+else if (isHostedVpEnabled()) { try { ensureWhisperDaemon() } catch {} }
 
 function callWarmDaemon(payload: Record<string, unknown>, timeoutMs = 10_000): Promise<DaemonReply> {
   const proc = ensureWhisperDaemon()
@@ -227,6 +244,41 @@ function callWarmDaemon(payload: Record<string, unknown>, timeoutMs = 10_000): P
     proc.stdin.write(JSON.stringify({ id, ...payload }) + '\n')
   })
 }
+
+// ---- Hosted voiceprint helpers: audio goes to the daemon as base64 over stdin, ----
+// ---- never written to disk; the similarity formula lives ONLY in the daemon.  ----
+async function daemonEmbed(wavBuffer: Buffer): Promise<{ embedding: number[]; durationSec: number }> {
+  const reply = await callWarmDaemon({ action: 'embed', wav_b64: wavBuffer.toString('base64') }, 15_000)
+  if (!Array.isArray(reply.embedding) || reply.embedding.length === 0) throw new Error('embed_failed')
+  return { embedding: reply.embedding as number[], durationSec: reply.durationSec ?? 0 }
+}
+
+async function daemonVerify(wavBuffer: Buffer, embeddings: number[][]): Promise<number | null> {
+  try {
+    const reply = await callWarmDaemon({ action: 'verify', wav_b64: wavBuffer.toString('base64'), embeddings }, 6_000)
+    return typeof reply.sim === 'number' ? reply.sim : null
+  } catch {
+    return null
+  }
+}
+
+async function hostedSpeakerSim(wavBuffer: Buffer): Promise<{ sim: number | null; samples: number }> {
+  if (!isHostedVpEnabled() || !vpStorageReady() || !hasCurrentConsent()) return { sim: null, samples: 0 }
+  const vp = loadVoiceprint()
+  if (!vp || vp.embeddings.length === 0) return { sim: null, samples: 0 }
+  return { sim: await daemonVerify(wavBuffer, vp.embeddings), samples: vp.embeddings.length }
+}
+
+function sendRegionBlocked(res: Response, decision: VoiceRegionDecision): void {
+  res.status(451).json({
+    error: 'unavailable_for_legal_reasons',
+    voiceEnrollmentAllowed: false,
+    reason: decision.reason,
+    blockedStates: [...VP_BLOCKED_STATES],
+    message: 'Voice Profile is not available in your region. ClearVoice live captions work normally without it.',
+  })
+}
+
 
 export async function transcribeHandler(req: Request, res: Response): Promise<void> {
   const body = req.body
@@ -266,8 +318,15 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
 
   if (isHostedMode()) {
     try {
-      const text = await transcribeEnglishCloud(wavBuffer)
-      res.json({ text, speakerSim: null, voiceprintSamples: 0 })
+      // Speaker matching runs in parallel with cloud STT so captions gain no latency;
+      // it degrades to speakerSim null when disabled, unconsented, or daemon-less.
+      const [textRes, vpRes] = await Promise.allSettled([
+        transcribeEnglishCloud(wavBuffer),
+        hostedSpeakerSim(wavBuffer),
+      ])
+      if (textRes.status === 'rejected') throw textRes.reason
+      const vp = vpRes.status === 'fulfilled' ? vpRes.value : { sim: null, samples: 0 }
+      res.json({ text: textRes.value, speakerSim: vp.sim, voiceprintSamples: vp.samples })
     } catch (err) {
       console.error('[transcribe:en:hosted] error:', err)
       res.status(502).json({ error: 'transcription_failed' })
@@ -296,7 +355,44 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
 }
 
 export async function voiceprintEnrollHandler(req: Request, res: Response): Promise<void> {
-  if (isHostedMode()) { res.status(501).json({ error: 'voiceprint_disabled_in_hosted_mode' }); return }
+  if (isHostedMode()) {
+    if (!isHostedVpEnabled()) { res.status(503).json({ error: 'voiceprint_not_enabled' }); return }
+    const region = evaluateVoiceEnrollmentRegion(req)
+    if (!region.allowed) {
+      vpAudit({ tenantId: getCurrentTenantId(), event: 'enrollment_region_blocked', reason: region.reason, ...region.sources })
+      sendRegionBlocked(res, region)
+      return
+    }
+    if (!hasCurrentConsent()) {
+      res.status(403).json({ error: 'biometric_consent_required', policyVersion: VP_POLICY_VERSION })
+      return
+    }
+    if (!vpStorageReady()) { res.status(503).json({ error: 'voiceprint_storage_unconfigured' }); return }
+    const hostedBody = req.body
+    if (!Buffer.isBuffer(hostedBody) || hostedBody.length === 0) {
+      res.status(400).json({ error: 'empty audio body' })
+      return
+    }
+    const hostedReset = String(req.query.reset ?? '') === '1'
+    const hostedCt = (req.header('content-type') ?? '').toLowerCase().split(';').shift()!.trim()
+    const hostedWav =
+      hostedCt === 'audio/wav' || hostedCt === 'audio/wave' || hostedCt === 'audio/x-wav'
+        ? hostedBody
+        : pcmToWav(hostedBody)
+    try {
+      const { embedding, durationSec } = await daemonEmbed(hostedWav)
+      const prev = hostedReset ? [] : (loadVoiceprint()?.embeddings ?? [])
+      const rec = saveVoiceprint([...prev, embedding])
+      if (prev.length === 0) {
+        vpAudit({ tenantId: getCurrentTenantId(), event: 'enrolled', policyVersion: rec.policyVersion })
+      }
+      res.json({ ok: true, samples: rec.embeddings.length, durationSec, transcript: '' })
+    } catch (err) {
+      console.error('[voiceprint:hosted] enroll error:', err)
+      res.status(422).json({ error: (err as Error).message || 'enroll_failed' })
+    }
+    return
+  }
   const body = req.body
   if (!Buffer.isBuffer(body) || body.length === 0) {
     res.status(400).json({ error: 'empty audio body' })
@@ -328,8 +424,25 @@ export async function voiceprintEnrollHandler(req: Request, res: Response): Prom
   }
 }
 
-export async function voiceprintStatusHandler(_req: Request, res: Response): Promise<void> {
-  if (isHostedMode()) { res.json({ enrolled: false, samples: 0, hosted: true }); return }
+export async function voiceprintStatusHandler(req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) {
+    const region = evaluateVoiceEnrollmentRegion(req)
+    const consent = readConsent()
+    const vp = isHostedVpEnabled() && vpStorageReady() ? loadVoiceprint() : null
+    res.json({
+      ok: true,
+      hosted: true,
+      hostedEnabled: isHostedVpEnabled(),
+      voiceEnrollmentAllowed: region.allowed,
+      voiceEnrollmentReason: region.reason,
+      policyVersion: VP_POLICY_VERSION,
+      consent,
+      modelLoaded: Boolean(vp && vp.embeddings.length > 0),
+      samples: vp?.embeddings.length ?? 0,
+      enrolledAt: vp?.enrolledAt ?? null,
+    })
+    return
+  }
   try {
     const reply = await callWarmDaemon({ action: 'voiceprint_status' }, 5_000)
     res.json({
@@ -343,11 +456,36 @@ export async function voiceprintStatusHandler(_req: Request, res: Response): Pro
 }
 
 export async function voiceprintClearHandler(_req: Request, res: Response): Promise<void> {
-  if (isHostedMode()) { res.status(501).json({ error: 'voiceprint_disabled_in_hosted_mode' }); return }
+  if (isHostedMode()) {
+    const removed = deleteVoiceprint('user_request')
+    const consentRevoked = revokeConsent()
+    res.json({ ok: true, samples: 0, removed, consentRevoked })
+    return
+  }
   try {
     const reply = await callWarmDaemon({ action: 'voiceprint_clear' }, 5_000)
     res.json({ ok: true, samples: reply.samples ?? 0 })
   } catch (err) {
     res.status(502).json({ error: (err as Error).message || 'clear_failed' })
   }
+}
+
+
+export function voiceprintConsentHandler(req: Request, res: Response): void {
+  if (!isHostedMode()) { res.json({ ok: true, selfHosted: true }); return }
+  const region = evaluateVoiceEnrollmentRegion(req)
+  if (!region.allowed) {
+    vpAudit({ tenantId: getCurrentTenantId(), event: 'consent_region_blocked', reason: region.reason, ...region.sources })
+    sendRegionBlocked(res, region)
+    return
+  }
+  const agree = req.body?.agree === true
+  const policyVersion = String(req.body?.policyVersion ?? '').trim()
+  if (!agree) { res.status(400).json({ error: 'explicit_agreement_required' }); return }
+  if (policyVersion !== VP_POLICY_VERSION) {
+    res.status(409).json({ error: 'policy_version_mismatch', expected: VP_POLICY_VERSION })
+    return
+  }
+  const rec = writeConsent()
+  res.json({ ok: true, agreedAt: rec.agreedAt, policyVersion: rec.policyVersion })
 }

@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import re
@@ -6,7 +8,10 @@ import time
 import wave
 from pathlib import Path
 import numpy as np
-from faster_whisper import WhisperModel
+
+# VP_ONLY=1 (hosted VPS): speaker-embedding daemon only - whisper is never imported
+# or loaded, keeping RAM small. Transcription stays with the cloud STT providers.
+VP_ONLY = os.environ.get("VP_ONLY") == "1"
 
 WAKE_PROMPT = (
     "Hey Omega, OM3GA, Clear Voice, Grok, O3, Wife, Crypto, Calendar, Navigation, Widgets, "
@@ -22,7 +27,10 @@ VP_MODEL_PATH = CC_DIR / "models" / "nemo_en_titanet_small.onnx"
 VP_STORE_PATH = CC_DIR / "self_voiceprint.json"
 MAX_VP_SAMPLES = 5
 
-model = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=12)
+model = None
+if not VP_ONLY:
+    from faster_whisper import WhisperModel
+    model = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=12)
 
 extractor = None
 vp_embeddings = []
@@ -151,14 +159,51 @@ for line in sys.stdin:
             print(json.dumps({"id": req_id, "ok": True, "samples": 0}), flush=True)
             continue
 
-        wav_path = msg["wav"]
-        with wave.open(wav_path, "rb") as w:
+        if "wav_b64" in msg:
+            wav_src = io.BytesIO(base64.b64decode(msg["wav_b64"]))
+        else:
+            wav_src = msg["wav"]
+        with wave.open(wav_src, "rb") as w:
             frames = w.readframes(w.getnframes())
         raw_audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+        if action == "embed":
+            if extractor is None:
+                print(json.dumps({"id": req_id, "error": "Voiceprint model not loaded"}), flush=True)
+                continue
+            if raw_audio.size < 12800:
+                print(json.dumps({"id": req_id, "error": "Too short - speak for at least 3-5 seconds"}), flush=True)
+                continue
+            emb = compute_embedding(raw_audio)
+            if emb is None:
+                print(json.dumps({"id": req_id, "error": "Failed to extract voiceprint"}), flush=True)
+                continue
+            print(json.dumps({
+                "id": req_id,
+                "ok": True,
+                "embedding": emb.tolist(),
+                "durationSec": round(raw_audio.size / 16000.0, 2),
+            }), flush=True)
+            continue
+
+        if action == "verify":
+            embs = [l2_norm(np.asarray(e, dtype=np.float32)) for e in msg.get("embeddings", []) if isinstance(e, list) and e]
+            emb = compute_embedding(raw_audio) if (extractor is not None and raw_audio.size >= 4800) else None
+            if not embs or emb is None:
+                print(json.dumps({"id": req_id, "sim": None}), flush=True)
+                continue
+            stacked = np.stack(embs, axis=0)
+            centroid = l2_norm(stacked.mean(axis=0))
+            sim = 0.7 * float(np.dot(emb, centroid)) + 0.3 * max(float(np.dot(emb, e)) for e in embs)
+            print(json.dumps({"id": req_id, "ok": True, "sim": round(sim, 4)}), flush=True)
+            continue
 
         if action == "enroll":
             if extractor is None:
                 print(json.dumps({"id": req_id, "error": "Voiceprint model not loaded"}), flush=True)
+                continue
+            if model is None:
+                print(json.dumps({"id": req_id, "error": "whisper_disabled_vp_only"}), flush=True)
                 continue
             reset = bool(msg.get("reset", False))
             seg_gen, _ = model.transcribe(
@@ -190,6 +235,10 @@ for line in sys.stdin:
                 "durationSec": round(voiced.size / 16000.0, 2),
                 "transcript": transcript,
             }), flush=True)
+            continue
+
+        if model is None:
+            print(json.dumps({"id": req_id, "error": "whisper_disabled_vp_only"}), flush=True)
             continue
 
         beam = int(msg.get("beam", 2))

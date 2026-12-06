@@ -326,7 +326,14 @@ export async function hubClaimHandler(req: Request, res: Response): Promise<void
       const email = String(s?.customer_details?.email ?? s?.customer_email ?? '').trim().toLowerCase()
       const custId = typeof s?.customer === 'string' ? s.customer : ''
       const subId = typeof s?.subscription === 'string' ? s.subscription : ''
-      const prov = provisionPaidTenant({ email, stripeCustomerId: custId, stripeSubscriptionId: subId })
+      const claimAddr = s?.customer_details?.address
+      const prov = provisionPaidTenant({
+        email,
+        stripeCustomerId: custId,
+        stripeSubscriptionId: subId,
+        billingCountry: typeof claimAddr?.country === 'string' ? claimAddr.country : undefined,
+        billingState: typeof claimAddr?.state === 'string' ? claimAddr.state : undefined,
+      })
       if (prov.token) {
         claim = {
           tenantId: prov.tenant.id,
@@ -393,7 +400,14 @@ export function stripeWebhookHandler(req: Request, res: Response): void {
     const email = String(obj.customer_details?.email ?? obj.customer_email ?? '').trim().toLowerCase()
     const custId = typeof obj.customer === 'string' ? obj.customer : ''
     const subId = typeof obj.subscription === 'string' ? obj.subscription : ''
-    const prov = provisionPaidTenant({ email, stripeCustomerId: custId, stripeSubscriptionId: subId })
+    const whAddr = obj.customer_details?.address
+    const prov = provisionPaidTenant({
+      email,
+      stripeCustomerId: custId,
+      stripeSubscriptionId: subId,
+      billingCountry: typeof whAddr?.country === 'string' ? whAddr.country : undefined,
+      billingState: typeof whAddr?.state === 'string' ? whAddr.state : undefined,
+    })
     if (prov.token && sessionId) {
       storeClaim(sessionId, {
         tenantId: prov.tenant.id,
