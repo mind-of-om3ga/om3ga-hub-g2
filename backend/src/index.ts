@@ -12,6 +12,7 @@ import { listCalls, addIncomingCall, dismissCall } from './calls.ts'
 import { listNotes, addNote, appendNote, deleteNote } from './notes.ts'
 import { getLatestSpanish, spanishTranslateHandler, copilotConverseAudioHandler } from './spanish.ts'
 import { attachSonioxRelay } from './sonioxRelay.ts'
+import { hostedRateLimitMiddleware, getTenantUsageSnapshot } from './rateLimit.ts'
 import { ttsHandler, ttsStatusHandler } from './tts.ts'
 import { getMarkdownSyncStatus, updateMarkdownSyncConfig, syncAllMarkdownNow } from './markdownSync.ts'
 import { mediaStatusHandler, mediaControlHandler } from './mediaBridge.ts'
@@ -120,6 +121,7 @@ authed.use((req, res, next) => {
   if (hit) { res.status(403).json({ error: 'disabled_in_hosted_mode', route: hit }); return }
   next()
 })
+authed.use(hostedRateLimitMiddleware)
 
 // Transcribe uses raw-body middleware before express.json()
 authed.post(
@@ -137,6 +139,10 @@ authed.use(express.json({ limit: '2mb' }))
 
 authed.get('/voiceprint/status', voiceprintStatusHandler)
 authed.delete('/voiceprint', voiceprintClearHandler)
+
+authed.get('/usage', (_req, res) => {
+  res.json(getTenantUsageSnapshot())
+})
 
 authed.get('/config', (_req, res) => {
   res.json({
@@ -474,7 +480,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`cc-g2-backend listening on http://0.0.0.0:${PORT}`)
 })
 
-const sonioxRelay = attachSonioxRelay(server, (tok) => verifyAnyToken(cfg.token, tok).ok)
+const sonioxRelay = attachSonioxRelay(server, (tok) => verifyAnyToken(cfg.token, tok))
 
 function shutdown() {
   console.log('\n[shutdown] saving state and killing child CLIs...')

@@ -1,7 +1,8 @@
 import { appendFileSync } from 'node:fs'
 import type { IncomingMessage, Server } from 'node:http'
 import { join } from 'node:path'
-import { getBaseDataDir, isHostedMode } from './tenants.ts'
+import { getBaseDataDir, isHostedMode, type TenantInfo } from './tenants.ts'
+import { checkSonioxUpgrade, attachSonioxUsageTracker } from './rateLimit.ts'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
 
@@ -382,7 +383,7 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
 
 export function attachSonioxRelay(
   server: Server,
-  verifyToken: (token: string | undefined) => boolean
+  verifyToken: (token: string | undefined) => boolean | { ok: boolean; tenant?: TenantInfo }
 ): { close: () => void } {
   const wss = new WebSocketServer({ noServer: true })
 
@@ -405,8 +406,28 @@ export function attachSonioxRelay(
     const queryToken = url.searchParams.get('token') ?? undefined
     const token = headerToken || queryToken
 
-    if (!verifyToken(token)) {
+    const rawAuth = verifyToken(token)
+    const ok = typeof rawAuth === 'boolean' ? rawAuth : rawAuth.ok
+    const tenant = typeof rawAuth === 'boolean' ? undefined : rawAuth.tenant
+    if (!ok) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      socket.destroy()
+      return
+    }
+
+    const quota = checkSonioxUpgrade(tenant)
+    if (!quota.ok) {
+      const body = JSON.stringify({
+        error: quota.error ?? 'daily_quota_exceeded',
+        bucket: 'soniox',
+        limit: quota.limit,
+        used: quota.used,
+        resetAt: quota.resetAt,
+        retryAfterSec: quota.retryAfterSec,
+      })
+      socket.write(
+        `HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nRetry-After: ${quota.retryAfterSec ?? 60}\r\n\r\n${body}`
+      )
       socket.destroy()
       return
     }
@@ -418,6 +439,7 @@ export function attachSonioxRelay(
         ws.close(4401, 'soniox_not_configured')
         return
       }
+      attachSonioxUsageTracker(ws, tenant)
       handleClientSession(ws, lang, apiKey)
     })
   })
