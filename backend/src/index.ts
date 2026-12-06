@@ -42,7 +42,7 @@ import {
   portfolioSaveHandler,
   portfolioMetaHandler,
   portfolioSyncHandler,
-  portfolioDeleteHandler,
+  portfolioDeleteHandler, portfolioStatelessSyncHandler,
 } from './portfolioBridge.ts'
 import {
   uiPrefsGetHandler,
@@ -115,7 +115,7 @@ const authed = express.Router()
 authed.use(bearerAuth(cfg.token))
 authed.use((req, res, next) => {
   if (!isHostedMode()) { next(); return }
-  const blocked = ['/settings', '/sessions', '/markdown-sync', '/media']
+  const blocked = ['/settings', '/sessions', '/markdown-sync', '/media', '/email']
   if (process.env.HOSTED_O3_ENABLED !== 'true') blocked.push('/o3')
   const hit = blocked.find((prefix) => req.path === prefix || req.path.startsWith(prefix + '/'))
   if (hit) { res.status(403).json({ error: 'disabled_in_hosted_mode', route: hit }); return }
@@ -412,6 +412,7 @@ authed.get('/portfolio/sources', portfolioGetHandler)
 authed.post('/portfolio/sources', (req, res) => { void portfolioSaveHandler(req, res) })
 authed.post('/portfolio/meta', portfolioMetaHandler)
 authed.post('/portfolio/sync', (req, res) => { void portfolioSyncHandler(req, res) })
+authed.post('/portfolio/stateless-sync', (req, res) => { void portfolioStatelessSyncHandler(req, res) })
 authed.delete('/portfolio/sources/:id', portfolioDeleteHandler)
 
 // -------- Persistent UI Preferences Vault (v0.2.77) --------

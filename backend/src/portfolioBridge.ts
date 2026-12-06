@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
-import { getTenantDataDir, getTenantFile } from './tenants.ts'
+import { getTenantDataDir, getTenantFile, isHostedMode } from './tenants.ts'
 import type { Request, Response } from 'express'
 
 export type ApiProvider = 'kraken' | 'nexo-pro'
@@ -192,6 +192,10 @@ function serializePublic(list: StoredPortfolioSource[]) {
 }
 
 export function portfolioGetHandler(_req: Request, res: Response): void {
+  if (isHostedMode()) {
+    res.json({ sources: [], minUsdThreshold: 1, statelessOnly: true })
+    return
+  }
   res.json({
     sources: serializePublic(loadSources()),
     minUsdThreshold: loadMeta().minUsdThreshold,
@@ -199,6 +203,10 @@ export function portfolioGetHandler(_req: Request, res: Response): void {
 }
 
 export async function portfolioSaveHandler(req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) {
+    res.status(403).json({ error: 'stateless_only_in_hosted_mode' })
+    return
+  }
   const list = loadSources()
   const reqType: SourceKind =
     req.body?.type === 'manual' ? 'manual' : req.body?.type === 'wallet' ? 'wallet' : 'api'
@@ -284,6 +292,10 @@ export async function portfolioSaveHandler(req: Request, res: Response): Promise
 }
 
 export function portfolioMetaHandler(req: Request, res: Response): void {
+  if (isHostedMode()) {
+    res.status(403).json({ error: 'stateless_only_in_hosted_mode' })
+    return
+  }
   let list = loadSources()
   const meta = loadMeta()
 
@@ -328,6 +340,10 @@ export function portfolioMetaHandler(req: Request, res: Response): void {
 }
 
 export async function portfolioSyncHandler(req: Request, res: Response): Promise<void> {
+  if (isHostedMode()) {
+    res.status(403).json({ error: 'stateless_only_in_hosted_mode' })
+    return
+  }
   const targetId = req.body?.id ? String(req.body.id).trim() : ''
   const list = loadSources()
   const updated: StoredPortfolioSource[] = []
@@ -343,6 +359,10 @@ export async function portfolioSyncHandler(req: Request, res: Response): Promise
 }
 
 export function portfolioDeleteHandler(req: Request, res: Response): void {
+  if (isHostedMode()) {
+    res.status(403).json({ error: 'stateless_only_in_hosted_mode' })
+    return
+  }
   const id = String(req.params.id ?? '').trim()
   const list = loadSources()
   const target = list.find((x) => x.id === id)
@@ -352,4 +372,24 @@ export function portfolioDeleteHandler(req: Request, res: Response): void {
     console.log(`[portfolio] removed source ${id} (${target.label})`)
   }
   res.json({ ok: true, sources: serializePublic(next), minUsdThreshold: loadMeta().minUsdThreshold })
+}
+
+
+export async function portfolioStatelessSyncHandler(req: Request, res: Response): Promise<void> {
+  const provider: ApiProvider = req.body?.provider === 'nexo-pro' ? 'nexo-pro' : 'kraken'
+  const apiKey = String(req.body?.apiKey ?? '').trim()
+  const apiSecret = String(req.body?.apiSecret ?? '').trim()
+  if (!apiKey || !apiSecret) {
+    res.status(400).json({ ok: false, error: 'Read-only API Key and Secret are required' })
+    return
+  }
+  try {
+    const holdings =
+      provider === 'nexo-pro'
+        ? await fetchNexoProReadOnlyBalances(apiKey, apiSecret)
+        : await fetchKrakenReadOnlyBalances(apiKey, apiSecret)
+    res.json({ ok: true, holdings, syncedAt: Date.now() })
+  } catch (err) {
+    res.status(400).json({ ok: false, error: (err as Error).message || 'Exchange sync failed' })
+  }
 }
