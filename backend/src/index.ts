@@ -3,6 +3,15 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import { loadConfig, saveSettings, type SettingsUpdate } from './config.ts'
 import { bearerAuth, extractToken, verifyAnyToken } from './auth.ts'
 import { isHostedMode } from './tenants.ts'
+import {
+  hubStatusHandler,
+  hubWaitlistHandler,
+  hubCheckoutHandler,
+  hubClaimHandler,
+  stripeWebhookHandler,
+  billingPortalHandler,
+  billingRotateTokenHandler,
+} from './billing.ts'
 import { SseHub } from './events.ts'
 import { SessionManager } from './sessions/manager.ts'
 import { truncateTranscriptForGlasses } from './sessions/store.ts'
@@ -111,6 +120,13 @@ app.get('/api/ping', (_req, res) => {
   res.type('text/plain').send('pong')
 })
 
+// -------- Self-Serve Hosted Signup, Waitlist & Stripe Billing (#10) --------
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhookHandler)
+app.get('/api/public/hub/status', hubStatusHandler)
+app.post('/api/public/hub/waitlist', express.json({ limit: '64kb' }), hubWaitlistHandler)
+app.post('/api/public/hub/checkout', express.json({ limit: '64kb' }), (req, res) => { void hubCheckoutHandler(req, res) })
+app.get('/api/public/hub/claim', (req, res) => { void hubClaimHandler(req, res) })
+
 const authed = express.Router()
 authed.use(bearerAuth(cfg.token))
 authed.use((req, res, next) => {
@@ -143,6 +159,8 @@ authed.delete('/voiceprint', voiceprintClearHandler)
 authed.get('/usage', (_req, res) => {
   res.json(getTenantUsageSnapshot())
 })
+authed.post('/billing/portal', (req, res) => { void billingPortalHandler(req, res) })
+authed.post('/billing/rotate', billingRotateTokenHandler)
 
 authed.get('/config', (_req, res) => {
   res.json({

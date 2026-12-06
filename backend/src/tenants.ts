@@ -6,7 +6,14 @@ import { join } from 'node:path'
 
 export type TenantTier = 'beta' | 'paid' | 'admin'
 export interface TenantInfo { id: string; label: string; tier: TenantTier }
-export interface TenantRecord extends TenantInfo { tokenHash: string; active: boolean; createdAt: number }
+export interface TenantRecord extends TenantInfo {
+  tokenHash: string
+  active: boolean
+  createdAt: number
+  email?: string
+  stripeCustomerId?: string
+  stripeSubscriptionId?: string
+}
 
 const als = new AsyncLocalStorage<TenantInfo>()
 let cachedMtime = -1
@@ -48,6 +55,91 @@ function saveRegistry(list: TenantRecord[]): void {
 }
 
 export const getTenantCount = (): number => loadRegistry().filter((t) => t.active).length
+export const getPaidTenantCount = (): number => loadRegistry(true).filter((t) => t.active && t.tier === 'paid').length
+
+export function getTenantById(id: string): TenantRecord | null {
+  return loadRegistry(true).find((t) => t.id === id) ?? null
+}
+
+export function provisionPaidTenant(opts: {
+  email?: string
+  stripeCustomerId?: string
+  stripeSubscriptionId?: string
+  label?: string
+}): { tenant: TenantRecord; token: string | null; created: boolean } {
+  const list = loadRegistry(true)
+  const emailNorm = (opts.email ?? '').trim().toLowerCase()
+  const custId = (opts.stripeCustomerId ?? '').trim()
+  const subId = (opts.stripeSubscriptionId ?? '').trim()
+
+  const existing = list.find(
+    (t) =>
+      (subId && t.stripeSubscriptionId === subId) ||
+      (custId && t.stripeCustomerId === custId)
+  )
+  if (existing) {
+    existing.active = true
+    existing.tier = 'paid'
+    if (emailNorm) existing.email = emailNorm
+    if (custId) existing.stripeCustomerId = custId
+    if (subId) existing.stripeSubscriptionId = subId
+    saveRegistry(list)
+    getTenantDataDir(existing.id)
+    return { tenant: existing, token: null, created: false }
+  }
+
+  const label = (opts.label ?? emailNorm ?? 'paid-user').trim() || 'paid-user'
+  const slugBase = label.split('@')[0] || label
+  const slug = slugBase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'user'
+  const id = `${slug}-${randomBytes(3).toString('hex')}`
+  const token = `om3ga_${randomBytes(24).toString('base64url')}`
+  const rec: TenantRecord = {
+    id,
+    label,
+    tier: 'paid',
+    tokenHash: hashToken(token),
+    active: true,
+    createdAt: Date.now(),
+    ...(emailNorm ? { email: emailNorm } : {}),
+    ...(custId ? { stripeCustomerId: custId } : {}),
+    ...(subId ? { stripeSubscriptionId: subId } : {}),
+  }
+  list.push(rec)
+  saveRegistry(list)
+  getTenantDataDir(id)
+  return { tenant: rec, token, created: true }
+}
+
+export function setTenantActiveByStripe(opts: {
+  stripeSubscriptionId?: string
+  stripeCustomerId?: string
+  active: boolean
+}): TenantRecord | null {
+  const list = loadRegistry(true)
+  const subId = (opts.stripeSubscriptionId ?? '').trim()
+  const custId = (opts.stripeCustomerId ?? '').trim()
+  const target = list.find(
+    (t) =>
+      (subId && t.stripeSubscriptionId === subId) ||
+      (custId && t.stripeCustomerId === custId)
+  )
+  if (!target) return null
+  target.active = opts.active
+  if (subId) target.stripeSubscriptionId = subId
+  if (custId) target.stripeCustomerId = custId
+  saveRegistry(list)
+  return target
+}
+
+export function rotateTenantTokenById(id: string): { tenant: TenantRecord; token: string } | null {
+  const list = loadRegistry(true)
+  const target = list.find((t) => t.id === id && t.active)
+  if (!target) return null
+  const token = `om3ga_${randomBytes(24).toString('base64url')}`
+  target.tokenHash = hashToken(token)
+  saveRegistry(list)
+  return { tenant: target, token }
+}
 
 export function verifyTenantToken(presented: string | null | undefined): TenantInfo | null {
   if (!presented) return null
