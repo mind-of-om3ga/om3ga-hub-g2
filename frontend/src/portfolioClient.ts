@@ -59,6 +59,13 @@ export interface PortfolioFilterConfig {
 const LS_PORTFOLIO_KEY = 'om3ga_portfolio_sources_v1'
 const LS_PORTFOLIO_CFG_KEY = 'om3ga_portfolio_cfg_v1'
 const LS_PORTFOLIO_DEL_KEY = 'om3ga_portfolio_deleted_v1'
+const LS_PORTFOLIO_API_CREDS_KEY = 'om3ga_portfolio_api_creds_v1'
+
+interface PhoneApiCreds {
+  provider: 'kraken' | 'nexo-pro'
+  apiKey: string
+  apiSecret: string
+}
 
 const STABLE_ONE_USD = new Set([
   'USD', 'ZUSD', 'USDT', 'USDC', 'DAI', 'PYUSD', 'RLUSD', 'FDUSD', 'USDP', 'GUSD',
@@ -100,7 +107,19 @@ function loadDeletedIds(): Set<string> {
 
 let sources: PortfolioSource[] = loadStoredSources()
 let filterCfg: PortfolioFilterConfig = loadFilterCfg()
+function loadPhoneApiCreds(): Record<string, PhoneApiCreds> {
+  try {
+    const raw = readPersistedSync(LS_PORTFOLIO_API_CREDS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, PhoneApiCreds>) : {}
+  } catch {
+    return {}
+  }
+}
+
 let deletedIds: Set<string> = loadDeletedIds()
+let phoneApiCreds: Record<string, PhoneApiCreds> = loadPhoneApiCreds()
 let syncing = false
 let started = false
 let syncedBackendOnce = false
@@ -116,6 +135,21 @@ function saveStoredSources(): void {
 
 function saveDeletedIds(): void {
   writePersisted(LS_PORTFOLIO_DEL_KEY, JSON.stringify(Array.from(deletedIds).slice(-50)))
+}
+
+function savePhoneApiCreds(): void {
+  writePersisted(LS_PORTFOLIO_API_CREDS_KEY, JSON.stringify(phoneApiCreds))
+}
+
+function maskApiKey(k: string): string {
+  const t = (k || '').trim()
+  if (!t) return ''
+  if (t.length <= 8) return '••••'
+  return `${t.slice(0, 4)}…${t.slice(-4)}`
+}
+
+function isHostedBackend(): boolean {
+  return Boolean(store.getState().hostedMode)
 }
 
 function dedupeClientSources(list: PortfolioSource[]): PortfolioSource[] {
@@ -140,6 +174,10 @@ registerPersistedKey(LS_PORTFOLIO_KEY, () => {
 registerPersistedKey(LS_PORTFOLIO_CFG_KEY, () => {
   filterCfg = loadFilterCfg()
   emit()
+})
+
+registerPersistedKey(LS_PORTFOLIO_API_CREDS_KEY, () => {
+  phoneApiCreds = loadPhoneApiCreds()
 })
 
 registerPersistedKey(LS_PORTFOLIO_DEL_KEY, () => {
@@ -204,6 +242,7 @@ async function fetchJsonWithTimeout(url: string, init: RequestInit, ms = 6500): 
 }
 
 async function flushDeletedIdsOnServer(): Promise<void> {
+  if (isHostedBackend()) return
   const { baseUrl, headers } = backendCfg()
   if (!baseUrl || deletedIds.size === 0) return
   for (const delId of Array.from(deletedIds)) {
@@ -217,6 +256,7 @@ async function flushDeletedIdsOnServer(): Promise<void> {
 }
 
 async function pushNonApiSourceToServer(src: PortfolioSource): Promise<void> {
+  if (isHostedBackend()) return
   const { baseUrl, headers } = backendCfg()
   if (!baseUrl || src.type === 'api') return
   try {
@@ -229,6 +269,7 @@ async function pushNonApiSourceToServer(src: PortfolioSource): Promise<void> {
 }
 
 async function pushMetaToServer(): Promise<void> {
+  if (isHostedBackend()) return
   const { baseUrl, headers } = backendCfg()
   if (!baseUrl) return
   try {
@@ -516,6 +557,29 @@ function mergeWithServerVault(serverList: any[], serverMinUsd?: number): void {
   saveStoredSources()
 }
 
+async function statelessSyncApiCreds(
+  provider: 'kraken' | 'nexo-pro',
+  apiKey: string,
+  apiSecret: string
+): Promise<{ ok: boolean; holdings?: Record<string, number>; error?: string }> {
+  const { baseUrl, headers } = backendCfg()
+  if (!baseUrl) return { ok: false, error: 'Connect your OM3GA backend in Settings first.' }
+  const res = await fetchJsonWithTimeout(
+    `${baseUrl}/api/portfolio/stateless-sync`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ provider, apiKey, apiSecret }),
+    },
+    10000
+  )
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data?.ok) {
+    return { ok: false, error: String(data?.error || `Sync HTTP ${res.status}`) }
+  }
+  return { ok: true, holdings: (data.holdings ?? {}) as Record<string, number> }
+}
+
 export async function saveApiSourceOnServer(params: {
   id?: string
   provider: 'kraken' | 'nexo-pro'
@@ -527,7 +591,7 @@ export async function saveApiSourceOnServer(params: {
   if (!baseUrl) {
     return {
       ok: false,
-      error: 'Connect your :8787 server in Advanced first (or use Nexo/CSV below for phone-only mode).',
+      error: 'Connect your OM3GA server in Settings first (or use Manual/CSV below for offline mode).',
     }
   }
   if (params.id) {
@@ -537,6 +601,51 @@ export async function saveApiSourceOnServer(params: {
   syncing = true
   emit()
   try {
+    if (isHostedBackend()) {
+      const cleanLabel = params.label.trim() || (params.provider === 'nexo-pro' ? 'Nexo Pro' : 'Kraken')
+      const cleanKey = params.apiKey.trim()
+      const cleanSecret = params.apiSecret.trim()
+      const syncRes = await statelessSyncApiCreds(params.provider, cleanKey, cleanSecret)
+      if (!syncRes.ok) {
+        syncing = false
+        emit()
+        return { ok: false, error: syncRes.error || 'Exchange sync failed' }
+      }
+      const prev =
+        (params.id ? sources.find((s) => s.id === params.id) : undefined) ??
+        sources.find(
+          (s) =>
+            s.type === 'api' &&
+            (s.provider ?? 'kraken') === params.provider &&
+            s.label.toLowerCase() === cleanLabel.toLowerCase()
+        )
+      const id = prev?.id || params.id || `api-${Date.now().toString(36)}`
+      const holdings = syncRes.holdings ?? {}
+      const entry: PortfolioSource = {
+        id,
+        label: cleanLabel,
+        type: 'api',
+        provider: params.provider,
+        keyPreview: maskApiKey(cleanKey),
+        holdings,
+        coinOrder: normalizeCoinOrder(prev?.coinOrder, holdings),
+        hiddenCoins: prev?.hiddenCoins ?? [],
+        lastSyncedAt: Date.now(),
+        lastError: null,
+      }
+      phoneApiCreds = {
+        ...phoneApiCreds,
+        [id]: { provider: params.provider, apiKey: cleanKey, apiSecret: cleanSecret },
+      }
+      savePhoneApiCreds()
+      sources = prev ? sources.map((s) => (s.id === id ? entry : s)) : [entry, ...sources]
+      sources = dedupeClientSources(sources)
+      saveStoredSources()
+      syncing = false
+      emit()
+      return { ok: true }
+    }
+
     const res = await fetchJsonWithTimeout(`${baseUrl}/api/portfolio/sources`, {
       method: 'POST',
       headers,
@@ -556,16 +665,28 @@ export async function saveApiSourceOnServer(params: {
   } catch (err) {
     syncing = false
     emit()
-    return { ok: false, error: (err as Error).message || 'Could not reach :8787 server' }
+    return { ok: false, error: (err as Error).message || 'Could not reach backend server' }
   }
 }
 
 export async function removePortfolioSource(id: string): Promise<void> {
   deletedIds.add(id)
   saveDeletedIds()
+  if (phoneApiCreds[id]) {
+    const nextCreds = { ...phoneApiCreds }
+    delete nextCreds[id]
+    phoneApiCreds = nextCreds
+    savePhoneApiCreds()
+  }
   sources = sources.filter((s) => s.id !== id)
   saveStoredSources()
   emit()
+
+  if (isHostedBackend()) {
+    deletedIds.delete(id)
+    saveDeletedIds()
+    return
+  }
 
   const { baseUrl, headers } = backendCfg()
   if (baseUrl) {
@@ -590,7 +711,33 @@ export async function syncAllPortfolioSources(forceApiSync = false): Promise<voi
   syncing = true
   emit()
 
-  if (baseUrl) {
+  if (baseUrl && isHostedBackend()) {
+    const apiSources = sources.filter((s) => s.type === 'api')
+    for (const src of apiSources) {
+      const creds = phoneApiCreds[src.id]
+      if (!creds) continue
+      if (!forceApiSync && src.lastSyncedAt) continue
+      try {
+        const r = await statelessSyncApiCreds(creds.provider, creds.apiKey, creds.apiSecret)
+        if (r.ok && r.holdings) {
+          sources = sources.map((s) =>
+            s.id === src.id
+              ? {
+                  ...s,
+                  holdings: r.holdings!,
+                  coinOrder: normalizeCoinOrder(s.coinOrder, r.holdings!),
+                  lastSyncedAt: Date.now(),
+                  lastError: null,
+                }
+              : s
+          )
+        } else if (r.error) {
+          sources = sources.map((s) => (s.id === src.id ? { ...s, lastError: r.error! } : s))
+        }
+      } catch {}
+    }
+    syncedBackendOnce = true
+  } else if (baseUrl) {
     try {
       await flushDeletedIdsOnServer()
 

@@ -2,6 +2,7 @@ import { Routes, Route } from 'react-router'
 import { AppShell, NavHeader } from 'even-toolkit/web'
 import { HubCustomizerCard } from './screens/HubCustomizer'
 import { AppGlasses } from './glass/AppGlasses'
+import { MicConsentModal } from './screens/MicConsentModal'
 
 function Shell() {
   return (
@@ -10,6 +11,7 @@ function Shell() {
         <HubCustomizerCard />
       </div>
       <AppGlasses />
+      <MicConsentModal />
     </AppShell>
   )
 }

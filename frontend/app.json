@@ -11,7 +11,7 @@
   "permissions": [
     {
       "name": "g2-microphone",
-      "desc": "Record voice commands from the G2 microphones."
+      "desc": "Captures audio from the G2 microphones for push-to-talk voice commands, optional \"Hey Omega\" wake detection, ClearVoice live captions, and Language Co-Pilot translation. Sent only to your configured backend for transcription."
     },
     {
       "name": "network",

@@ -1,4 +1,5 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
+import { hasMicConsent, requestMicConsent } from './micConsent'
 
 // Unified G2 BLE microphone multiplexer:
 // - Foreground capture (`startCapture` / `stopCapture`) gets exclusive audio while active.
@@ -52,6 +53,17 @@ async function ensureHardwareState(): Promise<boolean> {
     const bridge = await getBridge()
 
     if (wantOpen && !hwOpen) {
+      if (!hasMicConsent()) {
+        if (!fgActive && !cvTap) {
+          return false
+        }
+        const reason = cvTap ? 'ClearVoice live captions' : 'Voice commands & dictation'
+        const allowed = await requestMicConsent(reason)
+        if (!allowed) {
+          if (cvTap && !fgActive) cvTap = null
+          return false
+        }
+      }
       unsubscribe?.()
       unsubscribe = bridge.onEvenHubEvent((event) => {
         const ae = event.audioEvent

@@ -1,3 +1,4 @@
+import { useAppState } from '../store'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Button, Badge } from 'even-toolkit/web'
 import { getCoinQuote, formatPctShort, refreshCryptoPrices } from '../cryptoClient'
@@ -164,6 +165,7 @@ export function PortfolioManagerCard() {
     setStatusMsg(null)
   }
 
+  const { hostedMode } = useAppState()
   const pctStr = formatPctShort(summary.totalPct24h)
 
   return (
@@ -172,7 +174,7 @@ export function PortfolioManagerCard() {
         <div>
           <div className="text-normal-subtitle">Portfolio Totals (Read-Only)</div>
           <div className="text-[11px] text-text-dim leading-snug">
-            Zero custody risk — auto-hides dust &amp; vaults settings permanently.
+            {hostedMode ? 'Zero custody risk — read-only keys stay on your phone (stateless TLS pass-through).' : 'Zero custody risk — auto-hides dust & vaults settings permanently.'}
           </div>
         </div>
         <Button
@@ -479,7 +481,7 @@ export function PortfolioManagerCard() {
             {editingId ? `Update ${label} API Key` : 'Paste Read-Only Exchange API Key'}
           </div>
           <div className="text-[11px] text-text-dim leading-snug">
-            In Kraken Pro &rarr; Settings &rarr; API, enable <strong>Query Funds ONLY</strong> (leave Withdraw &amp; Trade unchecked). Stored privately on your :8787 bridge.
+            In Kraken Pro &rarr; Settings &rarr; API, enable <strong>Query Funds ONLY</strong> (leave Withdraw &amp; Trade unchecked). {hostedMode ? 'Stored only on your phone — synced via stateless TLS pass-through, never saved on OM3GA servers.' : 'Stored privately on your :8787 bridge.'}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             <Button

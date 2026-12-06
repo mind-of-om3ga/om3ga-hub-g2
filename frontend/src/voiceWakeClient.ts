@@ -1,3 +1,4 @@
+import { requestMicConsent } from './micConsent'
 import { transcribeWakeAudio } from './api'
 import {
   isGlassesMicActive,
@@ -1186,6 +1187,10 @@ async function syncWakeTap(): Promise<void> {
 
 export async function toggleVoiceWakeFromUi(): Promise<void> {
   const next = !getHubPrefs().voiceWakeEnabled
+  if (next) {
+    const allowed = await requestMicConsent('"Hey Omega" voice wake')
+    if (!allowed) return
+  }
   updateHubPrefs({ voiceWakeEnabled: next })
   await syncWakeTap()
 }
