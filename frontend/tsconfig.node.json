@@ -7,6 +7,7 @@
     "types": ["node"],
     "composite": true,
     "noEmit": false,
+    "outDir": "node_modules/.cache/tsc-node",
     "skipLibCheck": true
   },
   "include": ["vite.config.ts"]
