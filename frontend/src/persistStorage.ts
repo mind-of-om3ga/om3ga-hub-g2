@@ -100,7 +100,13 @@ export function registerPersistedKey(key: string, onHydrate: HydrateCallback): (
 
   const existing = cache.get(key)
   if (existing != null && existing !== '') {
-    onHydrate(existing)
+    // Deferred to a microtask: this is called at module scope all over the app, and
+    // synchronously re-entering caller module code here can hit bindings still in
+    // their temporal dead zone (= blank-screen boot crash on every launch after the
+    // first, once the key has a stored value).
+    queueMicrotask(() => {
+      try { onHydrate(existing) } catch (err) { console.warn('[persist] deferred hydrate failed:', key, err) }
+    })
   }
 
   ensureHydrationStarted()

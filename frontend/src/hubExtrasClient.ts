@@ -34,6 +34,10 @@ export const COPILOT_LANGS: CopilotLangMeta[] = [
 
 const COPILOT_LANG_KEY = 'om3ga_copilot_lang_v1'
 const COPILOT_ENABLED_KEY = 'om3ga_copilot_enabled_v1'
+// Declared before any registerPersistedKey() call: their callbacks can run during
+// module evaluation, and touching a binding declared further down crashes the boot
+// with a TDZ ReferenceError once a value for the key exists in storage.
+const listeners = new Set<() => void>()
 let enabledCopilotLangs: CopilotLang[] = ['es']
 registerPersistedKey(COPILOT_ENABLED_KEY, () => {
   enabledCopilotLangs = loadEnabledCopilotLangs()
@@ -231,7 +235,6 @@ let spanishOnPhone = false
 let customVoiceIntent: CustomVoiceIntent = null
 let pollingNotesStarted = false
 let syncingOutbox = false
-const listeners = new Set<() => void>()
 
 function notify(): void {
   listeners.forEach((fn) => fn())
