@@ -60,9 +60,10 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Cancel / Never mind',
   '── DISPLAY & BRIGHTNESS ──',
   'Display off / Display on',
-  'Brightness level 1-5',
-  'Brightness up / Brightness down',
-  'Dim display / Brighten display',
+  'Dim display / Brightness down (1 level at a time)',
+  'Brighten display / Brightness up (1 level at a time)',
+  'Brighten to level 5 / Dim to level 2 (jump directly to level 1-5)',
+  'Set brightness to level 1-5 (20%-100%)',
   '── CLEAR VOICE ──',
   'Start Clear Voice / Live captions',
   'Stop Clear Voice',
@@ -533,7 +534,7 @@ function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
 const WAKE_WORD_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 const DIRECT_VERB_WAKE_RE =
-  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|ask|grok|o3|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing)\b.*)$/i
+  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|ask|grok|o3|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing|dim|dimmer|brighten|brighter|brightness|display|screen|set|put|change|wake)\b.*)$/i
 const LOOSE_ARMED_STRIP_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo)[\s,.:;]*)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 
@@ -716,9 +717,14 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const lvlWordMap: Record<string, DisplayBrightnessLevel> = {
     '1': 1, one: 1, '2': 2, two: 2, '3': 3, three: 3, '4': 4, four: 4, '5': 5, five: 5,
   }
-  const lvlMatch = low.match(
-    /^(?:set\s+|turn\s+|put\s+|change\s+)?(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?(?:\s+to|\s+at)?\s+level\s+(1|2|3|4|5|one|two|three|four|five)$/
-  ) || low.match(/^(?:brightness|display)\s+(1|2|3|4|5|one|two|three|four|five)$/)
+  const lvlMatch =
+    low.match(
+      /^(?:(?:set|turn|put|change|dim|brighten)\s+)(?:(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?\s+)?(?:to\s+|at\s+)?level\s+(1|2|3|4|5|one|two|three|four|five)$/
+    ) ||
+    low.match(
+      /^(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?(?:\s+to|\s+at)?\s+level\s+(1|2|3|4|5|one|two|three|four|five)$/
+    ) ||
+    low.match(/^(?:brightness|display)\s+(1|2|3|4|5|one|two|three|four|five)$/)
   if (lvlMatch?.[1]) {
     const target = lvlWordMap[lvlMatch[1]]
     if (target) {

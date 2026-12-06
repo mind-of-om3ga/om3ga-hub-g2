@@ -606,7 +606,7 @@ const DISPLAY_OFF_CV_RE =
   /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:turn\s+(?:the\s+)?display\s+off|turn\s+off\s+(?:the\s+)?display|display\s+off|screen\s+off)/i
 
 const BRIGHTNESS_LEVEL_CV_RE =
-  /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:set\s+|turn\s+|put\s+)?(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?(?:\s+to|\s+at)?\s+level\s+(1|2|3|4|5|one|two|three|four|five)\b/i
+  /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:(?:set|turn|put|change|dim|brighten)\s+(?:(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?\s+)?|(?:the\s+)?(?:display|glasses|screen|brightness)(?:\s+brightness)?\s+)(?:to\s+|at\s+)?level\s+(1|2|3|4|5|one|two|three|four|five)\b/i
 
 const DIM_STEP_CV_RE =
   /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:dim\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+down)/i

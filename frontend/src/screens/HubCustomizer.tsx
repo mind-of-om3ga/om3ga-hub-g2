@@ -142,15 +142,89 @@ function ClearVoiceDimRow() {
   )
 }
 
-function DisplayBrightnessCard() {
+function HomeBrightnessBar() {
+  const appState = useAppState()
   const [, setTick] = useState(0)
   useEffect(() => {
-    void refreshVoiceprintStatus()
+    if (!appState.hostedMode) void refreshVoiceprintStatus()
     const u1 = subscribeHubConfig(() => setTick((n) => n + 1))
     const u2 = subscribeDisplayState(() => setTick((n) => n + 1))
     const u3 = subscribeClearVoice(() => setTick((n) => n + 1))
     return () => { u1(); u2(); u3() }
-  }, [])
+  }, [appState.hostedMode])
+
+  const prefs = getHubPrefs()
+  const cv = getClearVoiceState()
+  const off = isDisplayOff()
+  const err = getBrightnessError()
+  const pct = prefs.displayBrightness * 20
+
+  function pickLevel(level: DisplayBrightnessLevel) {
+    const chk = validateBrightnessForClearVoice(level, cv.dimOwnVoice)
+    if (!chk.ok) return
+    setDisplayOff(false)
+    updateHubPrefs({ displayBrightness: level })
+  }
+
+  return (
+    <div className="rounded-xl border border-black/15 bg-black/5 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-[14px] font-bold">
+            Glasses Brightness · {off ? 'OFF' : `Level ${prefs.displayBrightness} (${pct}%)`}
+          </div>
+          <div className="text-[11px] text-text-dim leading-snug">
+            Say &quot;Hey Omega, dim/brighten display&quot; (1 level at a time) or &quot;brighten to level 5&quot;.
+          </div>
+        </div>
+        <Button
+          variant={off ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => setDisplayOff(!off)}
+        >
+          {off ? 'Wake HUD' : 'Display Off'}
+        </Button>
+      </div>
+
+      <div className="space-y-1">
+        <input
+          type="range"
+          min={1}
+          max={5}
+          step={1}
+          value={prefs.displayBrightness}
+          aria-label="Glasses Display Brightness"
+          className="w-full accent-neutral-900 cursor-pointer h-6"
+          onChange={(e) => pickLevel(Number(e.target.value) as DisplayBrightnessLevel)}
+        />
+        <div className="flex justify-between text-[10px] text-text-dim px-0.5">
+          <span>{cv.dimOwnVoice ? '1 · Lock' : '1 · 20%'}</span>
+          <span>2 · 40%</span>
+          <span>3 · 60%</span>
+          <span>4 · 80%</span>
+          <span>5 · 100%</span>
+        </div>
+      </div>
+
+      {err && (
+        <div className="rounded border border-amber-600/50 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+          {err}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DisplayBrightnessCard() {
+  const appState = useAppState()
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!appState.hostedMode) void refreshVoiceprintStatus()
+    const u1 = subscribeHubConfig(() => setTick((n) => n + 1))
+    const u2 = subscribeDisplayState(() => setTick((n) => n + 1))
+    const u3 = subscribeClearVoice(() => setTick((n) => n + 1))
+    return () => { u1(); u2(); u3() }
+  }, [appState.hostedMode])
 
   const prefs = getHubPrefs()
   const cv = getClearVoiceState()
@@ -170,7 +244,7 @@ function DisplayBrightnessCard() {
         <div>
           <div className="text-normal-subtitle">Glasses Display &amp; Brightness</div>
           <div className="text-[11px] text-text-dim leading-snug">
-            Levels 1–5 (20%–100%). Say &quot;Hey Omega, set brightness to level 3&quot; or &quot;Hey Omega, turn display off&quot;.
+            Levels 1–5 (20%–100%). &quot;Hey Omega, dim/brighten the display&quot; steps 1 level at a time; &quot;Hey Omega, brighten to level 5&quot; or &quot;dim to level 2&quot; jumps directly to that level.
           </div>
         </div>
         <Button
@@ -181,6 +255,17 @@ function DisplayBrightnessCard() {
           {off ? 'Wake HUD' : 'Display Off'}
         </Button>
       </div>
+
+      <input
+        type="range"
+        min={1}
+        max={5}
+        step={1}
+        value={prefs.displayBrightness}
+        aria-label="Glasses Display Brightness"
+        className="w-full accent-neutral-900 cursor-pointer h-6"
+        onChange={(e) => pickLevel(Number(e.target.value) as DisplayBrightnessLevel)}
+      />
 
       <div className="grid grid-cols-5 gap-1.5">
         {BRIGHTNESS_LEVELS.map((b) => {
@@ -250,7 +335,7 @@ function UserNotesCard() {
           </div>
           <div>
             <span className="font-medium text-white">Clear Voice &amp; Brightness:</span>{' '}
-            Voice commands: &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, pause/resume/stop&quot;, &quot;Hey Omega, set brightness to level 1–5&quot;, &quot;Hey Omega, turn display off&quot;. Dim Own Voice (ON by default) dims your own captions and reserves Level 1 (20%) for dimming—turn Dim Own Voice OFF to unlock Level 1.
+            Voice commands: &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, pause/resume/stop&quot;, &quot;Hey Omega, dim/brighten the display&quot; (1 level at a time), &quot;Hey Omega, brighten to level 5&quot; (direct level 1–5), &quot;Hey Omega, turn display off&quot;. Dim Own Voice (ON by default) dims your own captions and reserves Level 1 (20%) for dimming—turn Dim Own Voice OFF to unlock Level 1.
           </div>
           <div>
             <span className="font-medium text-white">Display Off Wake &amp; iOS Notes:</span>{' '}
@@ -1288,6 +1373,7 @@ export function HubCustomizerCard() {
       {tab === 'home' && (
         <div className="space-y-3">
           <UnconfiguredHomeBanner onOpenSettings={() => openTab('settings')} />
+          <HomeBrightnessBar />
           {(
             [
               {

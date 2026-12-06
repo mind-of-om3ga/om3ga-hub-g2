@@ -2,7 +2,7 @@
   "package_id": "ai.om3ga.fboterminal",
   "edition": "202601",
   "name": "Om3ga Hub",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "min_sdk_version": "0.0.14",
   "entrypoint": "index.html",
   "supported_languages": [
