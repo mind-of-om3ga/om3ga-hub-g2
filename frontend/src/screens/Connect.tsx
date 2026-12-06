@@ -114,6 +114,7 @@ export function Connect() {
       }
       const [savedUrl, savedTok] = await Promise.all([safeGet(LS_URL), safeGet(LS_TOK)])
       if (savedUrl) setUrlInput(savedUrl)
+      else setUrlInput('https://api.om3ga.ai')
       if (savedTok) setTokenInput(savedTok)
       if (savedUrl && savedTok) {
         store.setCredentials(savedUrl, savedTok)
@@ -205,7 +206,7 @@ export function Connect() {
             <StatusDot connected={connected} />
             <span className="text-xs text-text-dim truncate">
               {connected
-                ? `${hostLabel || 'Connected'}${state.hostedMode ? ' · Hosted Beta' : ''}`
+                ? `${hostLabel || 'Connected'}${state.hostedMode ? (OM3GA_CONFIG.hostedReleaseStage === 'beta' ? ' · Hosted Beta' : ' · Hosted') : ''}`
                 : configured
                   ? `Disconnected (${hostLabel})`
                   : 'Not configured'}

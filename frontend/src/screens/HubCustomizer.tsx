@@ -947,6 +947,26 @@ function CopilotPhoneScreen() {
   )
 }
 
+function UnconfiguredHomeBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const app = useAppState()
+  if (app.backendUrl && app.token) return null
+  return (
+    <div className="rounded-lg border border-white/25 bg-white/10 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-semibold text-white">Connect Your OM3GA Backend</div>
+        <Button variant="highlight" size="sm" onClick={onOpenSettings}>
+          Server Setup
+        </Button>
+      </div>
+      <p className="text-xs text-text-dim leading-relaxed">
+        Paste your <span className="font-mono text-text">om3ga_...</span> token to connect to{' '}
+        <span className="font-mono text-text">api.om3ga.ai</span> (or enter your own self-hosted server).
+        Crypto prices and local Calendar work offline right now.
+      </p>
+    </div>
+  )
+}
+
 export function HubCustomizerCard() {
   const [tab, setTab] = useState<PhoneTab>('home')
   function openTab(next: PhoneTab) {
@@ -1195,6 +1215,7 @@ export function HubCustomizerCard() {
       {/* HOME: Large-Print Stacked App Tabs */}
       {tab === 'home' && (
         <div className="space-y-3">
+          <UnconfiguredHomeBanner onOpenSettings={() => openTab('settings')} />
           {(
             [
               {
