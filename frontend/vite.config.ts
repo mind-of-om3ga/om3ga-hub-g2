@@ -28,6 +28,7 @@ function simLocalAuthPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss(), simLocalAuthPlugin()],
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
