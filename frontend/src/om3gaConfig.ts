@@ -12,7 +12,7 @@ export const OM3GA_CONFIG = {
   contactsOnlyStrict: true,
   supportUrl: 'https://om3ga.ai',
   supportEmail: 'support@om3ga.ai',
-  hostedReleaseStage: 'beta' as 'beta' | 'public',
+  hostedReleaseStage: 'public' as 'beta' | 'public',
   betaContactEmail: 'chad@om3ga.ai',
 } as const
 
