@@ -346,8 +346,8 @@ export function CalendarManagerCard() {
               autoFocus
               placeholder={
                 srcKind === 'ics'
-                  ? 'https://calendar.google.com/calendar/ical/.../basic.ics'
-                  : 'https://caldav.icloud.com/... or Nextcloud/Fastmail CalDAV URL'
+                  ? 'Paste your Google, iCloud, or Outlook secret .ics URL'
+                  : 'Paste your iCloud, Nextcloud, or Fastmail CalDAV URL'
               }
               value={srcUrl}
               onChange={(e) => setSrcUrl(e.target.value)}
