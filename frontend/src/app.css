@@ -69,3 +69,15 @@ html, body {
 .border-white\/15 {
   border-color: rgba(0, 0, 0, 0.16) !important;
 }
+
+/* === OM3GA PLACEHOLDER & INPUT CONTRAST === */
+input::placeholder,
+textarea::placeholder {
+  color: #8e8e93 !important;
+  opacity: 1 !important;
+}
+input::-webkit-input-placeholder,
+textarea::-webkit-input-placeholder {
+  color: #8e8e93 !important;
+  opacity: 1 !important;
+}

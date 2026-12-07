@@ -101,7 +101,7 @@ export function AiAssistantCard({
                       ? 'sk-...'
                       : 'Optional bearer key'
               }
-              className="flex-1 rounded border border-white/15 bg-black/30 px-2.5 py-2 text-xs font-mono"
+              className="flex-1 rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
             />
             <Button variant="ghost" size="sm" onClick={() => setShowKey((v) => !v)}>
               {showKey ? 'Hide' : 'Show'}
@@ -116,7 +116,7 @@ export function AiAssistantCard({
             value={cfg.model}
             onChange={(e) => savePatch({ model: e.target.value })}
             placeholder={AI_PROVIDER_DEFAULTS[cfg.provider].model}
-            className="w-full rounded border border-white/15 bg-black/30 px-2.5 py-2 text-xs font-mono"
+            className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
           />
         </div>
 
@@ -128,7 +128,7 @@ export function AiAssistantCard({
               value={cfg.baseUrl}
               onChange={(e) => savePatch({ baseUrl: e.target.value })}
               placeholder="http://127.0.0.1:11434/v1"
-              className="w-full rounded border border-white/15 bg-black/30 px-2.5 py-2 text-xs font-mono"
+              className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
             />
           </div>
         )}

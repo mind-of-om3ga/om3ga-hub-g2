@@ -1,6 +1,6 @@
 import { Component, type ReactNode } from 'react'
 import { Routes, Route } from 'react-router'
-import { AppShell, NavHeader } from 'even-toolkit/web'
+import { NavHeader } from 'even-toolkit/web'
 import { HubCustomizerCard } from './screens/HubCustomizer'
 import { AppGlasses } from './glass/AppGlasses'
 import { MicConsentModal } from './screens/MicConsentModal'
@@ -25,13 +25,16 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: strin
 function Shell() {
   return (
     <AppErrorBoundary>
-      <AppShell header={<NavHeader title="OM3GA Hub" />}>
-        <div className="om3ga-large-ui px-3 pt-2 pb-10 space-y-4">
-          <HubCustomizerCard />
+      <div className="min-h-dvh flex flex-col bg-bg">
+        <div className="sticky top-0 z-30 bg-bg">
+          <NavHeader title="OM3GA Hub" />
         </div>
+        <main className="om3ga-large-ui px-3 pt-2 pb-10 space-y-4">
+          <HubCustomizerCard />
+        </main>
         <AppGlasses />
         <MicConsentModal />
-      </AppShell>
+      </div>
     </AppErrorBoundary>
   )
 }

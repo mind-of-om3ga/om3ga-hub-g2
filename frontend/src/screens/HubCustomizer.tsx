@@ -1857,7 +1857,7 @@ export function HubCustomizerCard() {
             <div className="flex gap-1.5">
               <input
                 placeholder="Ticker symbol (e.g. HBAR)"
-                className="flex-1 rounded border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs font-mono"
+                className="flex-1 rounded border border-black/20 bg-input-bg text-text px-2.5 py-1.5 text-xs font-mono"
                 value={newCoin}
                 onChange={(e) => setNewCoin(e.target.value.toUpperCase())}
                 onKeyDown={(e) => {
@@ -2354,7 +2354,7 @@ export function HubCustomizerCard() {
               <textarea
                 readOnly
                 rows={8}
-                className="w-full rounded border border-white/15 bg-black/30 p-2 text-[11px] font-mono"
+                className="w-full rounded border border-black/20 bg-input-bg text-text p-2 text-[11px] font-mono"
                 value={buildAiInstallerPrompt()}
               />
             )}
