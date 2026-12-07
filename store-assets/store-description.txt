@@ -1,0 +1,10 @@
+OM3GA HUB is a voice-first heads-up display suite built for Even Realities G2 smart glasses.
+
+Key features:
+- ClearVoice Live Captions: Real-time speech-to-text captions on your lenses with optional Movie Mode (Level 1 bottom-row theater layout) and optional Voice Profile dimming for your own voice.
+- Language Co-Pilot: Fast two-way translation designed for hands-free conversations.
+- AI Assistant: Voice-triggered multi-provider AI answers formatted cleanly for the G2 HUD.
+- Daily HUD Modules: Voice Notes, Navigation, Weather, Crypto, Calendar, and customizable Home Favorites.
+- Flexible Backend: Connects to the hosted OM3GA HUB service or your own self-hosted backend server.
+
+Privacy Policy: https://www.om3ga.ai/hub/privacy

@@ -1,5 +1,5 @@
 # OM3GA HUB (Even Realities G2) — Hosted & AI Setup Guide
-Developer: Om3ga.AI LLC | App ID: ai.om3ga.fboterminal
+Developer: Om3ga.AI LLC | App ID: ai.om3ga.hub
 Hosted Backend: https://api.om3ga.ai
 Privacy Policy: https://www.om3ga.ai/hub/privacy
 GitHub: https://github.com/mind-of-om3ga/om3ga-hub-g2
