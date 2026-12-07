@@ -79,7 +79,13 @@ export function AiAssistantCard({
           <Select
             value={cfg.provider}
             options={PROVIDER_OPTS}
-            onValueChange={(v) => savePatch({ provider: v as AiProviderId })}
+            onValueChange={(v) => {
+              const nextProvider = v as AiProviderId
+              savePatch({
+                provider: nextProvider,
+                model: nextProvider === 'custom' ? '' : AI_PROVIDER_DEFAULTS[nextProvider].model,
+              })
+            }}
           />
         </div>
 
@@ -109,28 +115,29 @@ export function AiAssistantCard({
           </div>
         </div>
 
-        <div className="space-y-1">
-          <label className="text-normal-detail text-text-dim">Model</label>
-          <input
-            type="text"
-            value={cfg.model}
-            onChange={(e) => savePatch({ model: e.target.value })}
-            placeholder={AI_PROVIDER_DEFAULTS[cfg.provider].model}
-            className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
-          />
-        </div>
-
         {cfg.provider === 'custom' && (
-          <div className="space-y-1">
-            <label className="text-normal-detail text-text-dim">Base URL (OpenAI-Compatible)</label>
-            <input
-              type="text"
-              value={cfg.baseUrl}
-              onChange={(e) => savePatch({ baseUrl: e.target.value })}
-              placeholder="http://127.0.0.1:11434/v1"
-              className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
-            />
-          </div>
+          <>
+            <div className="space-y-1">
+              <label className="text-normal-detail text-text-dim">Base URL (OpenAI-Compatible)</label>
+              <input
+                type="text"
+                value={cfg.baseUrl}
+                onChange={(e) => savePatch({ baseUrl: e.target.value })}
+                placeholder="http://127.0.0.1:11434/v1"
+                className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-normal-detail text-text-dim">Model</label>
+              <input
+                type="text"
+                value={cfg.model}
+                onChange={(e) => savePatch({ model: e.target.value })}
+                placeholder={AI_PROVIDER_DEFAULTS[cfg.provider].model}
+                className="w-full rounded border border-black/20 bg-input-bg text-text px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+          </>
         )}
 
         {cfg.provider === 'grok' && (
