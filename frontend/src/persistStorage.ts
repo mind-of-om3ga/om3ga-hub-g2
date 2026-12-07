@@ -74,20 +74,30 @@ export function readPersistedSync(key: string): string | null {
   return null
 }
 
+const writeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
 export function writePersisted(key: string, value: string): void {
   cache.set(key, value)
   dirtyKeys.add(key)
 
   try { window.localStorage.setItem(key, value) } catch {}
 
-  void (async () => {
-    const bridge = await getBridgeFast()
-    if (bridge) {
-      try { await bridge.setLocalStorage(key, value) } catch {}
-    }
-  })()
-
-  if (!LOCAL_ONLY_KEYS.has(key)) void pushToServer({ [key]: value })
+  const prev = writeTimers.get(key)
+  if (prev) clearTimeout(prev)
+  writeTimers.set(
+    key,
+    setTimeout(() => {
+      writeTimers.delete(key)
+      const latest = cache.get(key) ?? value
+      void (async () => {
+        const bridge = await getBridgeFast()
+        if (bridge) {
+          try { await bridge.setLocalStorage(key, latest) } catch {}
+        }
+      })()
+      if (!LOCAL_ONLY_KEYS.has(key)) void pushToServer({ [key]: latest })
+    }, 180)
+  )
 }
 
 export function registerPersistedKey(key: string, onHydrate: HydrateCallback): () => void {

@@ -35,6 +35,7 @@ import {
   toggleClearVoiceClearView,
   toggleClearVoiceSaveOnExit,
   startClearVoice,
+  startMovieMode,
   stopClearVoice,
   clearClearVoiceTranscript,
   type ClearVoiceGate,
@@ -103,8 +104,47 @@ import {
 import { Connect, TerminalSessionsPanel } from './Connect'
 import { HostedModuleNotice } from './HostedModuleNotice'
 import { SettingsCard } from './Settings'
+import { AiAssistantCard } from './AiAssistantCard'
+import { VoiceNotesCard } from './VoiceNotesCard'
 
-type PhoneTab = 'home' | 'clearvoice' | 'copilot' | 'glasses' | 'widgets' | 'planner' | 'nav' | 'crypto' | 'settings'
+type PhoneTab =
+  | 'home'
+  | 'clearvoice'
+  | 'widgets'
+  | 'ai'
+  | 'copilot'
+  | 'nav'
+  | 'notes'
+  | 'crypto'
+  | 'settings'
+  | 'advanced'
+  | 'adv-apps'
+
+const EVERYDAY_MENU_MODULES: HubModuleId[] = ['grok', 'spanish', 'nav', 'notes', 'crypto', 'status']
+const ADVANCED_APP_MODULES: HubModuleId[] = ['messages', 'calls', 'email', 'calendar']
+
+const VOICE_ENROLL_PROMPTS: Array<{ cue: string; text: string }> = [
+  {
+    cue: 'Normal tone',
+    text: 'The quick brown fox jumped right over the lazy dog near the quiet river bank.',
+  },
+  {
+    cue: 'Ask it like a question',
+    text: 'Did you check whether the forecast actually called for freezing rain this morning?',
+  },
+  {
+    cue: 'Clear & slightly louder',
+    text: 'Please pack the extra chargers, three backup batteries, and the blue folder before we leave.',
+  },
+  {
+    cue: 'Quick & casual',
+    text: "Honestly, I thought we already wrapped that up yesterday, so let's double-check it real quick.",
+  },
+  {
+    cue: 'Crisp numbers',
+    text: 'Check gate forty-seven at six fifteen sharp — flight nine zero two boards in twelve minutes.',
+  },
+]
 
 const BRIGHTNESS_LEVELS: Array<{ level: DisplayBrightnessLevel; pct: string; label: string }> = [
   { level: 1, pct: '20%', label: 'L1' },
@@ -128,7 +168,7 @@ function ClearVoiceDimRow() {
             Dim Own Voice (Default ON) · Engine: {cv.engine === 'local' ? 'LOCAL' : 'PC'}
           </div>
           <div className="text-[10px] text-text-dim leading-snug">
-            Dims your spoken lines instead of hiding them. Locks minimum brightness to Level 2 (40%).
+            Dims your spoken lines instead of hiding them. Locks minimum brightness to Level 2 (40%) only while Clear Voice is active (unlocked everywhere else &amp; in Movie Mode).
           </div>
         </div>
         <Button
@@ -156,12 +196,13 @@ function HomeBrightnessBar() {
 
   const prefs = getHubPrefs()
   const cv = getClearVoiceState()
+  const dimFloorLocked = cv.active && !cv.movieMode && cv.dimOwnVoice
   const off = isDisplayOff()
   const err = getBrightnessError()
   const pct = prefs.displayBrightness * 20
 
   function pickLevel(level: DisplayBrightnessLevel) {
-    const chk = validateBrightnessForClearVoice(level, cv.dimOwnVoice)
+    const chk = validateBrightnessForClearVoice(level, dimFloorLocked)
     if (!chk.ok) return
     setDisplayOff(false)
     updateHubPrefs({ displayBrightness: level })
@@ -199,7 +240,7 @@ function HomeBrightnessBar() {
           onChange={(e) => pickLevel(Number(e.target.value) as DisplayBrightnessLevel)}
         />
         <div className="flex justify-between text-[10px] text-text-dim px-0.5">
-          <span>{cv.dimOwnVoice ? '1 · Lock' : '1 · 20%'}</span>
+          <span>{dimFloorLocked ? '1 · Lock' : '1 · 20%'}</span>
           <span>2 · 40%</span>
           <span>3 · 60%</span>
           <span>4 · 80%</span>
@@ -229,11 +270,12 @@ function DisplayBrightnessCard() {
 
   const prefs = getHubPrefs()
   const cv = getClearVoiceState()
+  const dimFloorLocked = cv.active && !cv.movieMode && cv.dimOwnVoice
   const off = isDisplayOff()
   const err = getBrightnessError()
 
   function pickLevel(level: DisplayBrightnessLevel) {
-    const chk = validateBrightnessForClearVoice(level, cv.dimOwnVoice)
+    const chk = validateBrightnessForClearVoice(level, dimFloorLocked)
     if (!chk.ok) return
     setDisplayOff(false)
     updateHubPrefs({ displayBrightness: level })
@@ -271,7 +313,7 @@ function DisplayBrightnessCard() {
       <div className="grid grid-cols-5 gap-1.5">
         {BRIGHTNESS_LEVELS.map((b) => {
           const active = !off && prefs.displayBrightness === b.level
-          const blockedByDim = b.level === 1 && cv.dimOwnVoice
+          const blockedByDim = b.level === 1 && dimFloorLocked
           return (
             <Button
               key={b.level}
@@ -295,9 +337,9 @@ function DisplayBrightnessCard() {
       <div className="text-[11px] text-text-dim leading-snug">
         {off
           ? 'Display is OFF (voice wake still listening). Double-tap R1 ring, tap temple, or say "Hey Omega" to wake.'
-          : cv.dimOwnVoice
-            ? 'Level 1 (20%) is reserved for dimming your own voice in Clear Voice. Turn off "Dim Own Voice" to use Level 1.'
-            : 'All 5 brightness levels unlocked.'}
+          : dimFloorLocked
+            ? 'Level 1 (20%) is locked while Clear Voice Dim Own Voice is active. Turn off Dim Own Voice or use Movie Mode for Level 1.'
+            : 'All 5 brightness levels unlocked (20%–100%).'}
       </div>
     </div>
   )
@@ -389,8 +431,8 @@ const SHORTCUT_OPTS: SelectOption[] = [
   { value: 'off', label: 'Disabled (Recommended)' },
   { value: 'home', label: '1-Tap -> Go Home (Clock)' },
   { value: 'back', label: '1-Tap -> Go Back / Hub' },
-  { value: 'o3', label: '1-Tap -> Ask O3 Agent' },
-  { value: 'grok-new', label: '1-Tap -> + New Grok Chat' },
+  { value: 'o3', label: '1-Tap -> Ask O3' },
+  { value: 'grok-new', label: '1-Tap -> + New AI Chat' },
   { value: 'crypto', label: '1-Tap -> Crypto Tracker' },
   { value: 'nav', label: '1-Tap -> Navigation' },
   { value: 'calendar', label: '1-Tap -> Calendar & Agenda' },
@@ -488,7 +530,7 @@ function HomeClearVoiceStatus() {
   const cv = getClearVoiceState()
   return (
     <div className="flex flex-wrap items-center gap-2 mt-1">
-      <Badge>{cv.active ? '● LIVE' : '○ Ready'}</Badge>
+      <Badge>{cv.active ? (cv.movieMode ? '● MOVIE CC' : '● LIVE') : '○ Ready'}</Badge>
       <Badge>
         {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
       </Badge>
@@ -520,17 +562,36 @@ function ClearVoiceFullScreen() {
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[18px] font-bold">
-            {cv.active ? '● Captions Live' : 'Captions Stopped'}
+            {cv.active ? (cv.movieMode ? '● Movie Mode Live (CC)' : '● Captions Live') : 'Captions Stopped'}
           </div>
           <Badge>{cv.engine === 'local' ? 'Offline Phone' : 'Online'}</Badge>
         </div>
         <Button
-          variant={cv.active ? 'secondary' : 'highlight'}
+          variant={cv.active && !cv.movieMode ? 'secondary' : 'highlight'}
           size="default"
           className="w-full min-h-[52px] text-[17px] font-bold"
-          onClick={() => void (cv.active ? stopClearVoice() : startClearVoice())}
+          onClick={() => void (cv.active && !cv.movieMode ? stopClearVoice() : startClearVoice())}
         >
-          {cv.active ? 'Stop Clear Voice' : 'Start Clear Voice'}
+          {cv.active && !cv.movieMode ? 'Stop Clear Voice' : 'Start Clear Voice'}
+        </Button>
+      </div>
+
+      {/* Movie Mode (Dark-Theater Closed Captioning at Level 1) */}
+      <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[17px] font-bold">Movie Mode (Closed Captions)</div>
+          <Badge>{cv.active && cv.movieMode ? '● LIVE · L1' : 'Level 1 Ready'}</Badge>
+        </div>
+        <div className="text-[14px] text-text-dim leading-snug">
+          Pure closed captioning at the bottom of your view for dark theaters. Skips own-voice dimming, drops display brightness to Level 1 (20%), and restores your brightness when stopped.
+        </div>
+        <Button
+          variant={cv.active && cv.movieMode ? 'secondary' : 'highlight'}
+          size="default"
+          className="w-full min-h-[48px] text-[16px] font-semibold"
+          onClick={() => void (cv.active && cv.movieMode ? stopClearVoice() : startMovieMode())}
+        >
+          {cv.active && cv.movieMode ? 'Stop Movie Mode' : 'Start Movie Mode (Level 1)'}
         </Button>
       </div>
 
@@ -589,11 +650,34 @@ function ClearVoiceFullScreen() {
           ))}
         </div>
 
-        <div className="text-[15px] text-text-dim leading-snug">
-          {cv.voiceprintSamples > 0
-            ? `Saved to your profile (${cv.voiceprintSamples} of 5 samples). Record 3–5 samples at different volumes for steady dimming.`
-            : 'Record a 6-second sample through your glasses so your own voice dims automatically.'}
+        <div className="rounded-lg border border-black/15 bg-black/5 px-3 py-2.5 space-y-1">
+          <div className="text-[14px] font-bold">Wear your G2 glasses while enrolling.</div>
+          <div className="text-[13px] text-text-dim leading-snug">
+            ClearVoice records through your glasses microphone to match how your voice sounds in everyday use.
+            Find a quiet spot, keep your glasses on, and read each of the 5 prompts naturally using the cue shown.
+          </div>
         </div>
+
+        {(() => {
+          const nextIdx = Math.min(cv.voiceprintSamples, VOICE_ENROLL_PROMPTS.length - 1)
+          const prompt = VOICE_ENROLL_PROMPTS[nextIdx]!
+          return cv.voiceprintSamples < VOICE_ENROLL_PROMPTS.length ? (
+            <div className="rounded-lg border border-black/20 bg-white/10 px-3 py-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-bold uppercase tracking-wide text-text-dim">
+                  Prompt {cv.voiceprintSamples + 1} of 5 · {prompt.cue}
+                </span>
+              </div>
+              <div className="text-[15px] font-medium italic leading-snug">
+                &ldquo;{prompt.text}&rdquo;
+              </div>
+            </div>
+          ) : (
+            <div className="text-[14px] text-text-dim leading-snug">
+              All 5 dynamic voice samples saved. You can add another sample or delete and re-enroll anytime.
+            </div>
+          )
+        })()}
 
         {appState.hostedMode && (
           <div className="text-[13px] text-text-dim leading-snug">
@@ -1158,7 +1242,7 @@ function UnconfiguredHomeBanner({ onOpenSettings }: { onOpenSettings: () => void
       <p className="text-xs text-text-dim leading-relaxed">
         Paste your <span className="font-mono text-text">om3ga_...</span> token to connect to{' '}
         <span className="font-mono text-text">api.om3ga.ai</span> (or enter your own self-hosted server).
-        Crypto prices and local Calendar work offline right now.
+        Crypto prices, Drive Nav, and local Calendar work offline right now.
       </p>
     </div>
   )
@@ -1222,8 +1306,21 @@ export function HubCustomizerCard() {
     }
   }, [])
 
-  function moveModule(id: HubModuleId, dir: -1 | 1) {
+  function moveModule(id: HubModuleId, dir: -1 | 1, visibleList?: HubModuleId[]) {
     const order = [...prefs.moduleOrder]
+    if (visibleList && visibleList.length > 1) {
+      const vIdx = visibleList.indexOf(id)
+      const vTarget = vIdx + dir
+      if (vIdx < 0 || vTarget < 0 || vTarget >= visibleList.length) return
+      const otherId = visibleList[vTarget]!
+      const iA = order.indexOf(id)
+      const iB = order.indexOf(otherId)
+      if (iA < 0 || iB < 0) return
+      order[iA] = otherId
+      order[iB] = id
+      updateHubPrefs({ moduleOrder: order })
+      return
+    }
     const idx = order.indexOf(id)
     const target = idx + dir
     if (idx < 0 || target < 0 || target >= order.length) return
@@ -1392,55 +1489,54 @@ export function HubCustomizerCard() {
           <div className="text-[20px] font-bold truncate">
             {tab === 'clearvoice'
               ? 'Clear Voice'
-              : tab === 'copilot'
-                ? 'Language Co-Pilot'
-                : tab === 'glasses'
-                ? 'Display'
-                : tab === 'widgets'
-                  ? 'Widgets & Menu'
-                  : tab === 'planner'
-                    ? 'Planner & Notes'
+              : tab === 'widgets'
+                ? 'Widgets'
+                : tab === 'ai'
+                  ? 'AI Assistant'
+                  : tab === 'copilot'
+                    ? 'Language Co-Pilot'
                     : tab === 'nav'
                       ? 'Drive Nav'
-                      : tab === 'crypto'
-                        ? 'Crypto'
-                        : 'Settings'}
+                      : tab === 'notes'
+                        ? 'Voice Notes'
+                        : tab === 'crypto'
+                          ? 'Crypto'
+                          : tab === 'settings'
+                            ? 'Settings'
+                            : tab === 'advanced'
+                              ? 'Advanced Settings'
+                              : 'Advanced App Configuration'}
           </div>
         </div>
       )}
 
-      {/* HOME: Large-Print Stacked App Tabs */}
+      {/* HOME: Clean Card Grid (Apps + Widgets + 3-Tier Settings) */}
       {tab === 'home' && (
         <div className="space-y-3">
-          <UnconfiguredHomeBanner onOpenSettings={() => openTab('settings')} />
+          <UnconfiguredHomeBanner onOpenSettings={() => openTab('advanced')} />
           <HomeBrightnessBar />
           {(
             [
               {
                 id: 'clearvoice' as PhoneTab,
                 title: 'Clear Voice',
-                desc: 'Live captions, voice dimming & voice profile',
+                desc: 'Live captions, own-voice dimming & voice profile',
                 extra: <HomeClearVoiceStatus />,
+              },
+              {
+                id: 'widgets' as PhoneTab,
+                title: 'Widgets',
+                desc: 'Top pull-down shade widgets on your glasses',
+              },
+              {
+                id: 'ai' as PhoneTab,
+                title: 'AI Assistant',
+                desc: 'Bring your own API key (Grok, Gemini, OpenAI or Local)',
               },
               {
                 id: 'copilot' as PhoneTab,
                 title: 'Language Co-Pilot',
-                desc: 'Phone hand-off screen, speak aloud & languages',
-              },
-              {
-                id: 'glasses' as PhoneTab,
-                title: 'Display',
-                desc: 'Brightness, display power, Home favorites & header',
-              },
-              {
-                id: 'widgets' as PhoneTab,
-                title: 'Widgets & Menu',
-                desc: 'Top pull-down widgets, menu order & languages',
-              },
-              {
-                id: 'planner' as PhoneTab,
-                title: 'Planner & Notes',
-                desc: 'Calendar events, agenda & markdown sync',
+                desc: 'Live translation, phone hand-off & active languages',
               },
               {
                 id: 'nav' as PhoneTab,
@@ -1448,14 +1544,29 @@ export function HubCustomizerCard() {
                 desc: 'Turn-by-turn directions on your glasses',
               },
               {
+                id: 'notes' as PhoneTab,
+                title: 'Voice Notes',
+                desc: 'Hands-free voice capture & saved notes',
+              },
+              {
                 id: 'crypto' as PhoneTab,
-                title: 'Crypto & Portfolio',
-                desc: 'Holdings & live ticker coins',
+                title: 'Crypto',
+                desc: 'Portfolio holdings, spot tracker & custom coins',
               },
               {
                 id: 'settings' as PhoneTab,
                 title: 'Settings',
-                desc: 'Glasses controls, wake word, server & system',
+                desc: 'Display, glasses controls, voice wake & menu order',
+              },
+              {
+                id: 'advanced' as PhoneTab,
+                title: 'Advanced Settings',
+                desc: 'Server bridge, Terminals, O3 (future) & overrides',
+              },
+              {
+                id: 'adv-apps' as PhoneTab,
+                title: 'Advanced App Configuration',
+                desc: 'Messages, Call Alerts, Multi-Account Email & Calendar',
               },
             ]
           ).map((item) => (
@@ -1476,15 +1587,305 @@ export function HubCustomizerCard() {
         </div>
       )}
 
-      {/* TAB: CLEAR VOICE (100% FULL SCREEN) */}
+      {/* TAB: CLEAR VOICE */}
       {tab === 'clearvoice' && <ClearVoiceFullScreen />}
 
-      {/* TAB: LANGUAGE CO-PILOT HAND-OFF */}
-      {tab === 'copilot' && <CopilotPhoneScreen />}
+      {/* TAB: WIDGETS (Top Pull-Down Widgets ONLY) */}
+      {tab === 'widgets' && (
+        <div className="space-y-4">
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-normal-subtitle">Top Pull-Down Widgets (▾)</div>
+                <div className="text-[11px] text-text-dim leading-snug">
+                  Scroll one notch above row 0 on any screen to highlight [▾ 2TAP: OPEN WIDGETS], cycle widgets with ◂ / ▸, and tap (▴ CLOSE WIDGET) at the bottom.
+                </div>
+              </div>
+              <Button
+                variant={prefs.widgetShadeEnabled ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={handleToggleShadeMaster}
+              >
+                {prefs.widgetShadeEnabled ? 'ON' : 'OFF'}
+              </Button>
+            </div>
 
-      {/* TAB: DISPLAY */}
-      {tab === 'glasses' && (
+            {prefs.widgetShadeEnabled && (
+              <div className="space-y-1.5 border-t border-white/10 pt-2">
+                <div className="text-[11px] font-medium text-text-dim">
+                  Active Top Widgets:
+                </div>
+                {ALL_SHADE_WIDGETS.map((w) => {
+                  const wOn = prefs.enabledShadeWidgets.includes(w.id)
+                  const curTarget: MediaTargetPref = getMediaStatus().targetPref
+                  return (
+                    <div
+                      key={w.id}
+                      className="rounded border border-white/10 bg-black/20 px-2.5 py-2 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="pr-2">
+                          <div className="text-xs font-medium">
+                            {wOn ? '● ' : '○ '}
+                            {w.title}
+                          </div>
+                          <div className="text-[11px] text-text-dim">{w.desc}</div>
+                        </div>
+                        <Button
+                          variant={wOn ? 'secondary' : 'ghost'}
+                          size="sm"
+                          onClick={() => handleToggleShadeWidget(w.id)}
+                        >
+                          {wOn ? 'ON' : 'OFF'}
+                        </Button>
+                      </div>
+
+                      {w.id === 'clearvoice' && wOn && (
+                        <div className="border-t border-black/10 pt-2">
+                          <Button variant="secondary" size="default" className="w-full" onClick={() => openTab('clearvoice')}>
+                            Open Clear Voice Controls ›
+                          </Button>
+                        </div>
+                      )}
+
+                      {w.id === 'media' && wOn && (
+                        <div className="border-t border-white/10 pt-2 space-y-1.5">
+                          <div className="text-[11px] text-text-dim leading-snug">
+                            Controls active playback in Spotify, YouTube/Chrome, VLC, or Apple Music on your chosen host:
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(['auto', 'linux', 'mac'] as MediaTargetPref[]).map((t) => (
+                              <Button
+                                key={t}
+                                variant={curTarget === t ? 'secondary' : 'ghost'}
+                                size="sm"
+                                onClick={() => void setMediaTarget(t)}
+                              >
+                                {t === 'auto' ? 'Auto' : t === 'linux' ? 'Linux PC' : 'Mac'}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: AI ASSISTANT */}
+      {tab === 'ai' && (
+        <AiAssistantCard
+          enabledOnGlasses={!prefs.hiddenModules.includes('grok')}
+          onToggleGlasses={() => toggleModule('grok')}
+        />
+      )}
+
+      {/* TAB: LANGUAGE CO-PILOT */}
+      {tab === 'copilot' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-black/15 bg-black/5 p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[16px] font-bold">Show Language Co-Pilot on Glasses</div>
+              <div className="text-[13px] text-text-dim">
+                Enable or hide Language Co-Pilot in your glasses menu.
+              </div>
+            </div>
+            <Button
+              variant={!prefs.hiddenModules.includes('spanish') ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => toggleModule('spanish')}
+            >
+              {!prefs.hiddenModules.includes('spanish') ? 'ON' : 'OFF'}
+            </Button>
+          </div>
+
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+            <div className="text-normal-subtitle">Active Languages on Glasses</div>
+            <div className="text-[11px] text-text-dim">
+              Spanish is enabled by default. Toggle which languages appear in Language Co-Pilot:
+            </div>
+            <div className="space-y-1.5">
+              {COPILOT_LANGS.map((lang) => {
+                const langOn = getEnabledCopilotLangs().includes(lang.id)
+                return (
+                  <div
+                    key={lang.id}
+                    className="flex items-center justify-between rounded border border-white/10 bg-black/20 px-2.5 py-2"
+                  >
+                    <span className="text-xs font-medium">
+                      {langOn ? '● ' : '○ '}
+                      {lang.name} ({lang.short})
+                    </span>
+                    <Button
+                      variant={langOn ? 'secondary' : 'ghost'}
+                      size="sm"
+                      onClick={() => handleToggleLanguage(lang.id)}
+                    >
+                      {langOn ? 'ON' : 'OFF'}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <CopilotPhoneScreen />
+        </div>
+      )}
+
+      {/* TAB: DRIVE NAV */}
+      {tab === 'nav' && (
         <div className="space-y-3">
+          <div className="rounded-xl border border-black/15 bg-black/5 p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[16px] font-bold">Show Navigation on Glasses</div>
+              <div className="text-[13px] text-text-dim">
+                Say &quot;Hey Omega, navigate to ...&quot; anytime.
+              </div>
+            </div>
+            <Button
+              variant={!prefs.hiddenModules.includes('nav') ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => toggleModule('nav')}
+            >
+              {!prefs.hiddenModules.includes('nav') ? 'ON' : 'OFF'}
+            </Button>
+          </div>
+          <NavManagerCard />
+        </div>
+      )}
+
+      {/* TAB: VOICE NOTES */}
+      {tab === 'notes' && (
+        <VoiceNotesCard
+          enabledOnGlasses={!prefs.hiddenModules.includes('notes')}
+          onToggleGlasses={() => toggleModule('notes')}
+        />
+      )}
+
+      {/* TAB: CRYPTO */}
+      {tab === 'crypto' && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-black/15 bg-black/5 p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[16px] font-bold">Show Crypto on Glasses</div>
+              <div className="text-[13px] text-text-dim">
+                Live spot prices &amp; holdings watchlist (no server or API key needed).
+              </div>
+            </div>
+            <Button
+              variant={!prefs.hiddenModules.includes('crypto') ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => toggleModule('crypto')}
+            >
+              {!prefs.hiddenModules.includes('crypto') ? 'ON' : 'OFF'}
+            </Button>
+          </div>
+
+          <PortfolioManagerCard />
+
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-normal-subtitle">Crypto Watchlist</div>
+                <div className="text-[11px] text-text-dim">
+                  Toggle coins shown on your glasses
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void refreshCryptoPrices()}
+              >
+                ↻ Refresh
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              {catalogCoins.map((coin) => {
+                const on = enabledSyms.includes(coin.symbol)
+                const q = getCoinQuote(coin.symbol)
+                const pStr = formatPriceShort(q?.price)
+                const pctStr = formatPctShort(q?.pct24h)
+                return (
+                  <div
+                    key={coin.symbol}
+                    className="flex items-center justify-between rounded border border-white/10 px-2.5 py-2"
+                  >
+                    <div>
+                      <div className="text-xs font-medium">
+                        {on ? '● ' : '○ '}
+                        {coin.name} ({coin.symbol})
+                      </div>
+                      <div className="text-[11px] font-mono text-text-dim">
+                        Spot: {pStr} {pctStr ? `(${pctStr})` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {coin.isCustom && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => removeCustomCryptoCoin(coin.symbol)}
+                        >
+                          ✕
+                        </Button>
+                      )}
+                      <Button
+                        variant={on ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={() => toggleCryptoSymbol(coin.symbol)}
+                      >
+                        {on ? 'ON' : 'OFF'}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+            <div className="text-normal-subtitle">Add Additional Crypto</div>
+            <p className="text-xs text-text-dim">
+              Enter any ticker symbol (e.g. <span className="font-mono">HBAR</span>, <span className="font-mono">ADA</span>, <span className="font-mono">DOGE</span>, <span className="font-mono">LINK</span>, <span className="font-mono">AVAX</span>) to add it directly to your glasses watchlist.
+            </p>
+            <div className="flex gap-1.5">
+              <input
+                placeholder="Ticker symbol (e.g. HBAR)"
+                className="flex-1 rounded border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs font-mono"
+                value={newCoin}
+                onChange={(e) => setNewCoin(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAddCoin()
+                }}
+              />
+              <Button variant="secondary" size="sm" onClick={handleAddCoin}>
+                + Add Coin
+              </Button>
+            </div>
+            <div className="pt-1 text-[11px] text-text-dim">
+              Need to look up a coin&apos;s ticker symbol?{' '}
+              <a
+                href="https://coinmarketcap.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                Browse symbols on CoinMarketCap ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: SETTINGS (Everyday User Controls) */}
+      {tab === 'settings' && (
+        <div className="space-y-4">
           <DisplayBrightnessCard />
 
           <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
@@ -1574,325 +1975,13 @@ export function HubCustomizerCard() {
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      {/* TAB: WIDGETS & GLASSES MENU */}
-      {tab === 'widgets' && (
-        <div className="space-y-4">
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-normal-subtitle">Top Pull-Down Widgets (▾)</div>
-                <div className="text-[11px] text-text-dim leading-snug">
-                  Scroll one notch above row 0 on any screen to highlight [▾ 2TAP: OPEN WIDGETS], cycle widgets with ◂ / ▸, and tap (▴ CLOSE WIDGET) at the bottom.
-                </div>
-              </div>
-              <Button
-                variant={prefs.widgetShadeEnabled ? 'secondary' : 'ghost'}
-                size="sm"
-                onClick={handleToggleShadeMaster}
-              >
-                {prefs.widgetShadeEnabled ? 'ON' : 'OFF'}
-              </Button>
-            </div>
-
-            {prefs.widgetShadeEnabled && (
-              <div className="space-y-1.5 border-t border-white/10 pt-2">
-                <div className="text-[11px] font-medium text-text-dim">
-                  Active Top Widgets:
-                </div>
-                {ALL_SHADE_WIDGETS.map((w) => {
-                  const wOn = prefs.enabledShadeWidgets.includes(w.id)
-                  const curTarget: MediaTargetPref = getMediaStatus().targetPref
-                  return (
-                    <div
-                      key={w.id}
-                      className="rounded border border-white/10 bg-black/20 px-2.5 py-2 space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="pr-2">
-                          <div className="text-xs font-medium">
-                            {wOn ? '● ' : '○ '}
-                            {w.title}
-                          </div>
-                          <div className="text-[11px] text-text-dim">{w.desc}</div>
-                        </div>
-                        <Button
-                          variant={wOn ? 'secondary' : 'ghost'}
-                          size="sm"
-                          onClick={() => handleToggleShadeWidget(w.id)}
-                        >
-                          {wOn ? 'ON' : 'OFF'}
-                        </Button>
-                      </div>
-
-                      {w.id === 'clearvoice' && wOn && (
-                        <div className="border-t border-black/10 pt-2">
-                          <Button variant="secondary" size="default" className="w-full" onClick={() => openTab('clearvoice')}>
-                            Open Clear Voice Controls ›
-                          </Button>
-                        </div>
-                      )}
-
-                      {w.id === 'media' && wOn && (
-                        <div className="border-t border-white/10 pt-2 space-y-1.5">
-                          <div className="text-[11px] text-text-dim leading-snug">
-                            Controls active playback in Spotify, YouTube/Chrome, VLC, or Apple Music on your chosen host:
-                          </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {(['auto', 'linux', 'mac'] as MediaTargetPref[]).map((t) => (
-                              <Button
-                                key={t}
-                                variant={curTarget === t ? 'secondary' : 'ghost'}
-                                size="sm"
-                                onClick={() => void setMediaTarget(t)}
-                              >
-                                {t === 'auto' ? 'Auto' : t === 'linux' ? 'Linux PC' : 'Mac'}
-                              </Button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
-          <Divider />
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-normal-detail text-text-dim">
-                Glasses Hub Menu Order & Visibility (updates glasses live)
-              </label>
-              <Button variant="ghost" size="sm" onClick={() => resetHubPrefs()}>
-                Reset
-              </Button>
-            </div>
-
-            <div className="space-y-1.5">
-              {prefs.moduleOrder
-                .filter((id) => prefs.hubLayout === 'flat' || id !== 'status')
-                .map((id, idx) => {
-                const meta = ALL_HUB_MODULES.find((m) => m.id === id)!
-                const isOn = !prefs.hiddenModules.includes(id)
-                const parentCat = HUB_CATEGORIES.find((c) => c.members.includes(id))
-                const catTag = parentCat ? parentCat.title : 'TOP LEVEL'
-                return (
-                  <div
-                    key={id}
-                    className="rounded border border-white/10 px-2.5 py-2 space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-medium">
-                            {isOn ? '● ' : '○ '}
-                            {meta.title}
-                          </span>
-                          <Badge>{catTag}</Badge>
-                          <Badge>{meta.requirementBadge}</Badge>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={idx === 0}
-                          onClick={() => moveModule(id, -1)}
-                        >
-                          ▲
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={idx === prefs.moduleOrder.length - 1}
-                          onClick={() => moveModule(id, 1)}
-                        >
-                          ▼
-                        </Button>
-                        <Button
-                          variant={isOn ? 'secondary' : 'ghost'}
-                          size="sm"
-                          onClick={() => toggleModule(id)}
-                        >
-                          {isOn ? 'ON' : 'OFF'}
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="text-[11px] text-text-dim leading-snug">
-                      {meta.requirementDetail}
-                    </div>
-                    {isOn && (
-                      <HostedModuleNotice
-                        moduleId={id}
-                        onOpenSettings={() => setTab('settings')}
-                      />
-                    )}
-                    {id === 'spanish' && isOn && (
-                      <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
-                        <div className="text-[11px] font-medium text-text-dim">
-                          Active Languages on Glasses (Spanish enabled by default):
-                        </div>
-                        {COPILOT_LANGS.map((lang) => {
-                          const langOn = getEnabledCopilotLangs().includes(lang.id)
-                          return (
-                            <div
-                              key={lang.id}
-                              className="flex items-center justify-between rounded border border-white/10 bg-black/20 px-2 py-1.5"
-                            >
-                              <span className="text-xs">
-                                {langOn ? '● ' : '○ '}
-                                {lang.name} ({lang.short})
-                              </span>
-                              <Button
-                                variant={langOn ? 'secondary' : 'ghost'}
-                                size="sm"
-                                onClick={() => handleToggleLanguage(lang.id)}
-                              >
-                                {langOn ? 'ON' : 'OFF'}
-                              </Button>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          <UserNotesCard />
-        </div>
-      )}
-
-      {/* TAB: CALENDAR & AGENDA */}
-      {tab === 'planner' && (
-        <div className="space-y-3">
-          <CalendarManagerCard />
-          <MarkdownSyncCard />
-        </div>
-      )}
-
-      {/* TAB: DRIVE NAV */}
-      {tab === 'nav' && <NavManagerCard />}
-
-      {/* TAB 2: CRYPTO SETTINGS (Standard 5 + Add Custom Coins + Lookup Link) */}
-      {tab === 'crypto' && (
-        <div className="space-y-3">
-          <PortfolioManagerCard />
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-normal-subtitle">Crypto Settings</div>
-                <div className="text-[11px] text-text-dim">
-                  Toggle coins shown on your glasses (mirrors Advanced &gt; Crypto Settings on G2)
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void refreshCryptoPrices()}
-              >
-                ↻ Refresh
-              </Button>
-            </div>
-
-            <div className="space-y-1.5">
-              {catalogCoins.map((coin) => {
-                const on = enabledSyms.includes(coin.symbol)
-                const q = getCoinQuote(coin.symbol)
-                const pStr = formatPriceShort(q?.price)
-                const pctStr = formatPctShort(q?.pct24h)
-                return (
-                  <div
-                    key={coin.symbol}
-                    className="flex items-center justify-between rounded border border-white/10 px-2.5 py-2"
-                  >
-                    <div>
-                      <div className="text-xs font-medium">
-                        {on ? '● ' : '○ '}
-                        {coin.name} ({coin.symbol})
-                      </div>
-                      <div className="text-[11px] font-mono text-text-dim">
-                        Spot: {pStr} {pctStr ? `(${pctStr})` : ''}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {coin.isCustom && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => removeCustomCryptoCoin(coin.symbol)}
-                        >
-                          ✕
-                        </Button>
-                      )}
-                      <Button
-                        variant={on ? 'secondary' : 'ghost'}
-                        size="sm"
-                        onClick={() => toggleCryptoSymbol(coin.symbol)}
-                      >
-                        {on ? 'ON' : 'OFF'}
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
-            <div className="text-normal-subtitle">Add Additional Crypto</div>
-            <p className="text-xs text-text-dim">
-              Enter any ticker symbol (e.g. <span className="font-mono">HBAR</span>, <span className="font-mono">ADA</span>, <span className="font-mono">DOGE</span>, <span className="font-mono">LINK</span>, <span className="font-mono">AVAX</span>) to add it directly to your glasses watchlist.
-            </p>
-            <div className="flex gap-1.5">
-              <input
-                placeholder="Ticker symbol (e.g. HBAR)"
-                className="flex-1 rounded border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs font-mono"
-                value={newCoin}
-                onChange={(e) => setNewCoin(e.target.value.toUpperCase())}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddCoin()
-                }}
-              />
-              <Button variant="secondary" size="sm" onClick={handleAddCoin}>
-                + Add Coin
-              </Button>
-            </div>
-            <div className="pt-1 text-[11px] text-text-dim">
-              Need to look up a coin's ticker symbol?{' '}
-              <a
-                href="https://coinmarketcap.com/"
-                target="_blank"
-                rel="noreferrer"
-                className="underline"
-              >
-                Browse symbols on CoinMarketCap ↗
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className={tab === 'settings' ? 'space-y-4' : 'hidden'}>
-        <Connect />
-      </div>
-
-      {/* TAB 3: ADVANCED (Connection Overrides + Server & Terminal Config) */}
-      {tab === 'settings' && (
-        <div className="space-y-4">
           <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
             <div className="text-normal-subtitle">Glasses &amp; Input Controls</div>
 
             <div className="space-y-1">
               <label className="text-normal-detail text-text-dim">
-                Glasses Root Menu Layout (AI · Comms · Planner · Nav · Crypto)
+                Glasses Root Menu Layout
               </label>
               <Select
                 value={prefs.hubLayout}
@@ -1934,20 +2023,6 @@ export function HubCustomizerCard() {
                 Off by default because the R1 ring frequently misreads swipes and double-taps as single taps, and adjusting the glasses can trigger accidental temple taps. For reliable silent launches, use Home Favorites, the phone app, or voice wake.
               </p>
             </div>
-
-            <div className="space-y-1">
-              <label className="text-normal-detail text-text-dim">
-                Calls &amp; Text Alerts Filter
-              </label>
-              <Select
-                value={prefs.contactsOnlyAlerts ? 'contacts' : 'all'}
-                options={ALERTS_FILTER_OPTS}
-                onValueChange={(v) => updateHubPrefs({ contactsOnlyAlerts: v === 'contacts' })}
-              />
-              <p className="text-[11px] text-text-dim leading-snug pt-0.5">
-                Live call alerts, Call Alerts, and Messages show saved contacts only by default to filter out unknown numbers and spam. Switch to All Callers &amp; Texts if you want every call and text to come through.
-              </p>
-            </div>
           </div>
 
           {(() => {
@@ -1968,11 +2043,11 @@ export function HubCustomizerCard() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-normal-subtitle">"Hey Omega" Hands-Free Voice</span>
+                      <span className="text-normal-subtitle">&quot;Hey Omega&quot; Hands-Free Voice</span>
                       <Badge>{badgeTxt}</Badge>
                     </div>
                     <div className="text-[11px] text-text-dim leading-snug">
-                      Hands-free G2 glasses mic listener (auto-enables after mic consent). Say "Hey Omega, start Clear Voice", "Hey Omega, open Grok", "Hey Omega, text wife...", or "Hey Omega, navigate to...".
+                      Hands-free G2 glasses mic listener. Say &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, open AI Assistant&quot;, &quot;Hey Omega, open Terminals&quot;, or &quot;Hey Omega, navigate to...&quot;.
                     </div>
                   </div>
                   <Button
@@ -1988,7 +2063,7 @@ export function HubCustomizerCard() {
                   <div>
                     <div className="text-[12px] font-medium">Quick &quot;Omega&quot; Commands</div>
                     <div className="text-[11px] text-text-dim leading-snug">
-                      OFF (default): always say &quot;Hey Omega, ...&quot;. ON: say &quot;Hey Omega&quot; to wake, then say &quot;Omega, ...&quot; without &quot;Hey&quot; while active (e.g. &quot;Omega pause&quot;, &quot;Omega open Grok&quot;).
+                      OFF (default): always say &quot;Hey Omega, ...&quot;. ON: say &quot;Hey Omega&quot; to wake, then say &quot;Omega, ...&quot; without &quot;Hey&quot; while active.
                     </div>
                   </div>
                   <Button
@@ -2017,12 +2092,12 @@ export function HubCustomizerCard() {
                   <div className="border-t border-white/10 pt-2 space-y-2">
                     {vw.lastHeard && (
                       <div className="text-[11px] font-mono text-text-dim">
-                        Last heard: "{vw.lastHeard}"
+                        Last heard: &quot;{vw.lastHeard}&quot;
                       </div>
                     )}
                     {vw.lastCommand && (
                       <div className="text-[11px] font-mono text-emerald-400">
-                        Last routed: "{vw.lastCommand}"
+                        Last routed: &quot;{vw.lastCommand}&quot;
                       </div>
                     )}
                   </div>
@@ -2031,6 +2106,164 @@ export function HubCustomizerCard() {
             )
           })()}
 
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-normal-subtitle">Glasses Menu Order</div>
+                <div className="text-[11px] text-text-dim">
+                  Reorder apps shown on your glasses (advanced apps appear here once enabled)
+                </div>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => resetHubPrefs()}>
+                Reset
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              {(() => {
+                const visibleMenuIds = prefs.moduleOrder.filter((id) => {
+                  if (prefs.hubLayout !== 'flat' && id === 'status') return false
+                  const isEveryday = EVERYDAY_MENU_MODULES.includes(id)
+                  const isEnabled = !prefs.hiddenModules.includes(id)
+                  return isEveryday || isEnabled
+                })
+                return visibleMenuIds.map((id, idx) => {
+                  const meta = ALL_HUB_MODULES.find((m) => m.id === id)!
+                  const isOn = !prefs.hiddenModules.includes(id)
+                  const parentCat = HUB_CATEGORIES.find((c) => c.members.includes(id))
+                  const catTag = parentCat ? parentCat.title : 'TOP LEVEL'
+                  return (
+                    <div
+                      key={id}
+                      className="rounded border border-white/10 px-2.5 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium">
+                            {isOn ? '● ' : '○ '}
+                            {meta.title}
+                          </span>
+                          <Badge>{catTag}</Badge>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={idx === 0}
+                          onClick={() => moveModule(id, -1, visibleMenuIds)}
+                        >
+                          ▲
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={idx === visibleMenuIds.length - 1}
+                          onClick={() => moveModule(id, 1, visibleMenuIds)}
+                        >
+                          ▼
+                        </Button>
+                        <Button
+                          variant={isOn ? 'secondary' : 'ghost'}
+                          size="sm"
+                          onClick={() => toggleModule(id)}
+                        >
+                          {isOn ? 'ON' : 'OFF'}
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })
+              })()}
+            </div>
+          </div>
+
+          <UserNotesCard />
+        </div>
+      )}
+
+      {/* Keep Connect mounted so auto-connect runs on app boot; visible inside Advanced Settings */}
+      <div className={tab === 'advanced' ? 'space-y-4' : 'hidden'}>
+        <Connect />
+      </div>
+
+      {/* TAB: ADVANCED SETTINGS (Power Users, Dev Bridge, Terminals, O3) */}
+      {tab === 'advanced' && (
+        <div className="space-y-4">
+          {/* Terminals (Renamed from AI Terminals, OFF by default) */}
+          {(() => {
+            const meta = ALL_HUB_MODULES.find((m) => m.id === 'terminals')!
+            const isOn = !prefs.hiddenModules.includes('terminals')
+            return (
+              <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-normal-subtitle">{meta.title}</span>
+                      <Badge>{meta.requirementBadge}</Badge>
+                    </div>
+                    <div className="text-[11px] text-text-dim leading-snug">
+                      {meta.desc}
+                    </div>
+                  </div>
+                  <Button
+                    variant={isOn ? 'secondary' : 'ghost'}
+                    size="sm"
+                    onClick={() => toggleModule('terminals')}
+                  >
+                    {isOn ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+                {isOn && (
+                  <>
+                    <HostedModuleNotice
+                      moduleId="terminals"
+                      onOpenSettings={() => openTab('advanced')}
+                    />
+                    <Divider />
+                    <TerminalSessionsPanel />
+                    <SettingsCard />
+                  </>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* O3 (Default OFF — Future Feature) */}
+          {(() => {
+            const meta = ALL_HUB_MODULES.find((m) => m.id === 'o3')!
+            const isOn = !prefs.hiddenModules.includes('o3')
+            return (
+              <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-normal-subtitle">O3</span>
+                      <Badge>FUTURE FEATURE</Badge>
+                    </div>
+                    <div className="text-[11px] text-text-dim leading-snug">
+                      {meta.desc}
+                    </div>
+                  </div>
+                  <Button
+                    variant={isOn ? 'secondary' : 'ghost'}
+                    size="sm"
+                    onClick={() => toggleModule('o3')}
+                  >
+                    {isOn ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+                {isOn && (
+                  <HostedModuleNotice
+                    moduleId="o3"
+                    onOpenSettings={() => openTab('advanced')}
+                  />
+                )}
+              </div>
+            )
+          })()}
+
+          {/* Connection Mode Overrides */}
           <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-normal-subtitle">Connection Mode Overrides</span>
@@ -2051,15 +2284,12 @@ export function HubCustomizerCard() {
               <p>
                 <strong>What this does &amp; when to use it:</strong> By default, OM3GA Hub stays locked in <strong>Auto</strong>—using your live Online companion server when connected and automatically falling back to on-device Phone AI when offline.
               </p>
-              <p>
-                Enabling manual overrides unlocks both forced routing modes together:
-              </p>
               <ul className="list-disc pl-4 space-y-1">
                 <li>
-                  <strong>Phone Only (Force Local AI):</strong> Runs speech recognition and Spanish translation 100% locally on your phone. Best for airplanes or weak 1-bar cell signal where server requests lag or time out (pauses server apps like Email, Grok &amp; Terminals).
+                  <strong>Phone Only (Force Local AI):</strong> Runs speech recognition and translation 100% locally on your phone. Best for airplanes or weak signal (pauses server apps like Email, AI Assistant &amp; Terminals).
                 </li>
                 <li>
-                  <strong>Server Only (Disable Local AI):</strong> Never loads local neural weights into phone memory to save iPhone battery &amp; RAM when staying on reliable Wi-Fi / Tailscale.
+                  <strong>Server Only (Disable Local AI):</strong> Never loads local neural weights into phone memory to save iPhone battery &amp; RAM on reliable Wi-Fi / Tailscale.
                 </li>
               </ul>
               <p className="text-[11px]">
@@ -2097,69 +2327,126 @@ export function HubCustomizerCard() {
             )}
           </div>
 
+          {/* AI Setup Guide & Support */}
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+            <div className="space-y-0.5">
+              <div className="text-normal-subtitle">AI Setup Assistant &amp; Support</div>
+              <div className="text-xs text-text-dim">Non-coder friendly — guided 1-on-1 setup</div>
+            </div>
+            <p className="text-xs text-text-dim leading-relaxed">
+              Setting up API keys, Google App Passwords, Tailscale, or the Mac SMS relay? Tap below to copy our structured installer prompt, then paste it into Claude, ChatGPT, Grok, or Gemini for a step-by-step 1-on-1 setup walkthrough.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void copyAiPrompt()}>
+                {copiedAi ? '✓ Copied AI Setup Prompt!' : 'Copy AI Setup Assistant Prompt'}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void copyGuideLink()}>
+                {copiedGuideLink ? '✓ Copied Guide URL!' : 'Copy Guide URL'}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void downloadAiGuide()}>
+                Download .txt
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
+                {showPromptBox ? 'Hide Prompt' : 'View Prompt'}
+              </Button>
+            </div>
+            {showPromptBox && (
+              <textarea
+                readOnly
+                rows={8}
+                className="w-full rounded border border-white/15 bg-black/30 p-2 text-[11px] font-mono"
+                value={buildAiInstallerPrompt()}
+              />
+            )}
+            <div className="text-xs text-text-dim pt-1 space-y-1">
+              <div>
+                GitHub &amp; AI Guide:{' '}
+                <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="underline font-mono">
+                  github.com/mind-of-om3ga/om3ga-hub-g2
+                </a>
+              </div>
+              <div>
+                Official Site &amp; Docs:{' '}
+                <a href="https://om3ga.ai" target="_blank" rel="noreferrer" className="underline font-mono">
+                  https://om3ga.ai
+                </a>
+              </div>
+              <div>
+                Support Email:{' '}
+                <a href="mailto:support@om3ga.ai" className="underline font-mono">
+                  support@om3ga.ai
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
-      {tab === 'settings' && (
+      {/* TAB: ADVANCED APP CONFIGURATION (Messages, Call Alerts, Email, Calendar, Markdown Sync) */}
+      {tab === 'adv-apps' && (
         <div className="space-y-4">
-          <Divider />
-          <TerminalSessionsPanel />
-          <SettingsCard />
-        </div>
-      )}
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+            <div className="text-normal-subtitle">Heavy &amp; Bridge-Linked Integrations</div>
+            <div className="text-xs text-text-dim leading-snug">
+              Configure Mac SMS/Call relays, IMAP email accounts, and external calendar sync here. Toggle each integration ON when ready to show it on your glasses.
+            </div>
 
-      {/* TAB 4: AI SETUP GUIDE & SUPPORT */}
-      {tab === 'settings' && (
-        <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
-          <div className="space-y-0.5">
-            <div className="text-normal-subtitle">AI Setup Assistant &amp; Support</div>
-            <div className="text-xs text-text-dim">Non-coder friendly — guided 1-on-1 setup</div>
+            <div className="space-y-2 pt-1">
+              {ADVANCED_APP_MODULES.map((id) => {
+                const meta = ALL_HUB_MODULES.find((m) => m.id === id)!
+                const isOn = !prefs.hiddenModules.includes(id)
+                return (
+                  <div
+                    key={id}
+                    className="rounded border border-white/10 bg-black/20 px-2.5 py-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold">
+                            {isOn ? '● ' : '○ '}
+                            {meta.title}
+                          </span>
+                          <Badge>{meta.requirementBadge}</Badge>
+                        </div>
+                        <div className="text-[11px] text-text-dim leading-snug mt-0.5">
+                          {meta.requirementDetail}
+                        </div>
+                      </div>
+                      <Button
+                        variant={isOn ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={() => toggleModule(id)}
+                      >
+                        {isOn ? 'ON' : 'OFF'}
+                      </Button>
+                    </div>
+                    {isOn && (
+                      <HostedModuleNotice
+                        moduleId={id}
+                        onOpenSettings={() => openTab('advanced')}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           </div>
-          <p className="text-xs text-text-dim leading-relaxed">
-            Setting up API keys, Google App Passwords, Tailscale, or the Mac SMS relay? Tap below to copy our structured installer prompt, then paste it into Claude, ChatGPT, Grok, or Gemini for a step-by-step 1-on-1 setup walkthrough.
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => void copyAiPrompt()}>
-              {copiedAi ? '✓ Copied AI Setup Prompt!' : 'Copy AI Setup Assistant Prompt'}
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => void copyGuideLink()}>
-              {copiedGuideLink ? '✓ Copied Guide URL!' : 'Copy Guide URL'}
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => void downloadAiGuide()}>
-              Download .txt
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
-              {showPromptBox ? 'Hide Prompt' : 'View Prompt'}
-            </Button>
-          </div>
-          {showPromptBox && (
-            <textarea
-              readOnly
-              rows={8}
-              className="w-full rounded border border-white/15 bg-black/30 p-2 text-[11px] font-mono"
-              value={buildAiInstallerPrompt()}
+
+          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+            <div className="text-normal-subtitle">Calls &amp; Text Alerts Filter</div>
+            <Select
+              value={prefs.contactsOnlyAlerts ? 'contacts' : 'all'}
+              options={ALERTS_FILTER_OPTS}
+              onValueChange={(v) => updateHubPrefs({ contactsOnlyAlerts: v === 'contacts' })}
             />
-          )}
-          <div className="text-xs text-text-dim pt-1 space-y-1">
-            <div>
-              GitHub &amp; AI Guide:{' '}
-              <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="underline font-mono">
-                github.com/mind-of-om3ga/om3ga-hub-g2
-              </a>
-            </div>
-            <div>
-              Official Site &amp; Docs:{' '}
-              <a href="https://om3ga.ai" target="_blank" rel="noreferrer" className="underline font-mono">
-                https://om3ga.ai
-              </a>
-            </div>
-            <div>
-              Support Email:{' '}
-              <a href="mailto:support@om3ga.ai" className="underline font-mono">
-                support@om3ga.ai
-              </a>
-            </div>
+            <p className="text-[11px] text-text-dim leading-snug pt-0.5">
+              Live call alerts, Call Alerts, and Messages show saved contacts only by default to filter out unknown numbers and spam.
+            </p>
           </div>
+
+          <CalendarManagerCard />
+          <MarkdownSyncCard />
         </div>
       )}
     </div>

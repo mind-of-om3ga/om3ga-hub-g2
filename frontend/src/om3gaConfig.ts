@@ -4,9 +4,9 @@ const isPublicBuild = import.meta.env.VITE_OM3GA_PUBLIC === 'true'
 
 export const OM3GA_CONFIG = {
   edition: isPublicBuild ? 'public' : 'personal',
-  version: '1.0.5',
+  version: '1.0.15',
   hubTitle: isPublicBuild ? 'OM3GA HUB' : 'OM3GA HUB',
-  terminalLabel: isPublicBuild ? 'AI TERMINAL' : 'OM3GA TERMINAL',
+  terminalLabel: isPublicBuild ? 'TERMINALS' : 'TERMINALS',
   tickerProduct: (import.meta.env.VITE_TICKER_SYMBOL ?? (isPublicBuild ? '' : 'XRP-USD')).trim(),
   tickerRefreshMs: 20_000,
   contactsOnlyStrict: true,

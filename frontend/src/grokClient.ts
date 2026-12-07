@@ -52,6 +52,92 @@ export function subscribeGrok(fn: () => void): () => void {
   return () => { subs.delete(fn) }
 }
 
+export type AiProviderId = 'grok' | 'gemini' | 'openai' | 'custom'
+
+export interface AiProviderConfig {
+  provider: AiProviderId
+  apiKey: string
+  model: string
+  baseUrl: string
+  webSearch: boolean
+}
+
+const LS_AI_CFG_KEY = 'om3ga_ai_provider_v1'
+
+export const AI_PROVIDER_DEFAULTS: Record<AiProviderId, { label: string; model: string; baseUrl: string }> = {
+  grok: { label: 'Grok (xAI)', model: 'grok-4.7', baseUrl: 'https://api.x.ai/v1' },
+  gemini: { label: 'Google Gemini', model: 'gemini-2.5-flash', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  openai: { label: 'OpenAI', model: 'gpt-4.1-mini', baseUrl: 'https://api.openai.com/v1' },
+  custom: { label: 'Custom / Local (OpenAI-Compatible)', model: 'llama3.2', baseUrl: 'http://127.0.0.1:11434/v1' },
+}
+
+function loadAiProviderConfig(): AiProviderConfig {
+  const def: AiProviderConfig = {
+    provider: 'grok',
+    apiKey: '',
+    model: AI_PROVIDER_DEFAULTS.grok.model,
+    baseUrl: AI_PROVIDER_DEFAULTS.grok.baseUrl,
+    webSearch: true,
+  }
+  try {
+    const raw = readPersistedSync(LS_AI_CFG_KEY)
+    if (!raw) return def
+    const p = JSON.parse(raw) as Partial<AiProviderConfig>
+    const prov: AiProviderId =
+      p.provider === 'gemini' || p.provider === 'openai' || p.provider === 'custom'
+        ? p.provider
+        : 'grok'
+    return {
+      provider: prov,
+      apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
+      model: typeof p.model === 'string' && p.model.trim() ? p.model.trim() : AI_PROVIDER_DEFAULTS[prov].model,
+      baseUrl: typeof p.baseUrl === 'string' && p.baseUrl.trim() ? p.baseUrl.trim() : AI_PROVIDER_DEFAULTS[prov].baseUrl,
+      webSearch: p.webSearch !== false,
+    }
+  } catch {
+    return def
+  }
+}
+
+let aiProviderConfig: AiProviderConfig = loadAiProviderConfig()
+
+registerPersistedKey(LS_AI_CFG_KEY, () => {
+  aiProviderConfig = loadAiProviderConfig()
+  emit()
+})
+
+export function getAiProviderConfig(): AiProviderConfig {
+  return aiProviderConfig
+}
+
+export function updateAiProviderConfig(patch: Partial<AiProviderConfig>): AiProviderConfig {
+  const nextProv = patch.provider ?? aiProviderConfig.provider
+  const switchingProvider = Boolean(patch.provider && patch.provider !== aiProviderConfig.provider)
+  const next: AiProviderConfig = {
+    ...aiProviderConfig,
+    ...patch,
+    provider: nextProv,
+    model:
+      patch.model !== undefined
+        ? patch.model
+        : switchingProvider
+          ? AI_PROVIDER_DEFAULTS[nextProv].model
+          : aiProviderConfig.model,
+    baseUrl:
+      patch.baseUrl !== undefined
+        ? patch.baseUrl
+        : switchingProvider
+          ? AI_PROVIDER_DEFAULTS[nextProv].baseUrl
+          : aiProviderConfig.baseUrl,
+  }
+  aiProviderConfig = next
+  try {
+    writePersisted(LS_AI_CFG_KEY, JSON.stringify(next))
+  } catch {}
+  emit()
+  return next
+}
+
 export function getGrokSessions(): GrokSessionSummary[] {
   return cachedSessions
 }
@@ -173,8 +259,8 @@ export async function askGrok(
   const { baseUrl, token } = creds()
   if (shouldUsePhoneAi() || !baseUrl) {
     transientErrorPages = [[
-      'Grok routes through your Bizon (:8787).',
-      'Check Tailscale or switch MODE to AUTO.',
+      'AI Assistant needs a connected server.',
+      'Check Server Setup or switch MODE to AUTO.',
     ]]
     grokCursor = 0
     emit()
@@ -203,6 +289,11 @@ export async function askGrok(
         sessionId: sessionId || undefined,
         pageCols: 44,
         pageLines: 8,
+        provider: aiProviderConfig.provider,
+        apiKey: aiProviderConfig.apiKey.trim() || undefined,
+        model: aiProviderConfig.model.trim() || undefined,
+        baseUrl: aiProviderConfig.baseUrl.trim() || undefined,
+        webSearch: aiProviderConfig.webSearch,
       }),
       signal: ctl.signal,
     })
@@ -225,7 +316,7 @@ export async function askGrok(
       grokCursor = 0
     } else {
       transientErrorPages = data.pages ?? [[
-        'Grok error: ' + String(data.error ?? 'request failed').slice(0, 28),
+        'AI error: ' + String(data.error ?? 'request failed').slice(0, 30),
       ]]
       grokCursor = 0
     }

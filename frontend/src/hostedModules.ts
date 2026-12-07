@@ -26,7 +26,7 @@ export const HOSTED_MODULE_INFO: Record<HostedUnlinkedModuleId, HostedModuleInfo
   terminals: {
     glassesHeader: 'TERMINALS',
     phoneNotice:
-      'AI Terminals connects to your own computer — hosted servers cannot access your local shell. Run the OM3GA companion bridge on your PC/Mac to link Claude Code or terminal sessions.',
+      'Terminals connects to your own computer — hosted servers cannot access your local shell. Run the OM3GA companion bridge on your PC/Mac to link Claude Code or terminal sessions.',
     glassesBody: [
       '  Requires your own computer',
       '  running the OM3GA companion',
@@ -34,13 +34,13 @@ export const HOSTED_MODULE_INFO: Record<HostedUnlinkedModuleId, HostedModuleInfo
     ],
   },
   o3: {
-    glassesHeader: 'O3 LOCAL AI',
+    glassesHeader: 'O3',
     phoneNotice:
-      'O3 connects to a private AI model running on your own computer (Ollama or OpenAI-compatible server) through the OM3GA companion bridge.',
+      'O3 is an optional future private integration (disabled by default). Enable it under Advanced Settings when connected to a compatible companion bridge.',
     glassesBody: [
-      '  Requires a local AI server',
-      '  on your own PC (Ollama / API)',
-      '  plus the companion bridge.',
+      '  Optional future feature.',
+      '  Disabled by default unless',
+      '  linked via companion bridge.',
     ],
   },
   messages: {

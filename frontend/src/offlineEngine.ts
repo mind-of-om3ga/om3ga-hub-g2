@@ -85,9 +85,9 @@ export function getOfflineModelState(): ModelState {
 
 export function getOfflineModelLabel(): string {
   if (modelState === 'downloading') {
-    return 'AUTO-CACHING AI (' + String(progressPct) + '%)'
+    return 'LOADING PHONE AI (' + String(progressPct) + '%)'
   }
-  return modelState === 'ready' ? 'PHONE AI READY' : 'AUTO-CACHE PENDING'
+  return modelState === 'ready' ? 'PHONE AI READY' : 'ON-DEMAND PHONE AI'
 }
 
 interface StoredEntry {
@@ -332,6 +332,7 @@ async function getEsEn(onProg?: (p: number) => void): Promise<any> {
 }
 
 export async function preloadOfflineModels(): Promise<boolean> {
+  if (connMode === 'pc') return false
   if (modelState === 'ready' && asrPipe && enToEsPipe && esToEnPipe) {
     return true
   }
@@ -409,10 +410,7 @@ export async function preloadOfflineModels(): Promise<boolean> {
 export function startOfflineAutoEngine(
   getBackendUrl: () => string | null
 ): () => void {
-  ensureFetchPatched()
-  const startedAt = Date.now()
   let stopped = false
-
   let failStreak = 0
   let probeInFlight = false
 
@@ -450,29 +448,17 @@ export function startOfflineAutoEngine(
     }
   }
 
-  async function maybeAutoCache(): Promise<void> {
-    if (stopped) return
-    // Keep boot light on iOS WKWebView: never warm models in the first 20s.
-    if (Date.now() - startedAt < 20_000) return
-    if (modelState === 'ready' && asrPipe && enToEsPipe && esToEnPipe) return
-    const cachedBlobs = await idbCount()
-    if (cachedBlobs >= 12 || pcReachable || navigator.onLine) {
-      await preloadOfflineModels()
-    }
-  }
-
+  // Never auto-preload 3 ONNX models in background on iOS WKWebView —
+  // doing so trips iOS Jetsam memory limits and crashes the plugin.
+  // Models now load lazily on demand only when offline AI is actively invoked.
   void probePc()
 
   const probeIv = setInterval(() => {
     void probePc()
-  }, 4000)
-
-  const cacheIv = setInterval(() => {
-    void maybeAutoCache()
-  }, 15000)
+  }, 6000)
 
   const onNetChange = () => {
-    void probePc().then(() => maybeAutoCache())
+    void probePc()
   }
   window.addEventListener('online', onNetChange)
   window.addEventListener('offline', onNetChange)
@@ -480,7 +466,6 @@ export function startOfflineAutoEngine(
   return () => {
     stopped = true
     clearInterval(probeIv)
-    clearInterval(cacheIv)
     window.removeEventListener('online', onNetChange)
     window.removeEventListener('offline', onNetChange)
   }

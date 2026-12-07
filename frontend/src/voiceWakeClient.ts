@@ -6,8 +6,8 @@ import {
   isBackgroundMicRunning,
   getBackgroundMicPacketCount,
 } from './audio'
-import { getHubPrefs, subscribeHubConfig, updateHubPrefs } from './hubConfig'
-import { getClearVoiceSettings } from './clearVoiceClient'
+import { getHubPrefs, subscribeHubConfig, updateHubPrefs, ALL_HUB_MODULES } from './hubConfig'
+import { isClearVoiceDimFloorActive } from './clearVoiceClient'
 import { setDisplayOff, validateBrightnessForClearVoice, type DisplayBrightnessLevel } from './displayState'
 import {
   findContactByVoiceQuery,
@@ -34,6 +34,7 @@ export type VoiceWakeTargetScreen =
   | { screen: 'voice-commands' }
   | { screen: 'grok' }
   | { screen: 'o3' }
+  | { screen: 'terminals' }
   | { screen: 'messages'; contact?: string; address?: string }
   | { screen: 'calls' }
   | { screen: 'email' }
@@ -45,6 +46,7 @@ export type VoiceWakeTargetScreen =
   | { screen: 'open-widgets' }
   | { screen: 'close-widgets' }
   | { screen: 'clear-voice-start' }
+  | { screen: 'movie-mode-start' }
   | { screen: 'clear-voice-stop' }
   | { screen: 'copilot-conv-start' }
   | { screen: 'copilot-conv-stop' }
@@ -64,8 +66,9 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Brighten display / Brightness up (1 level at a time)',
   'Brighten to level 5 / Dim to level 2 (jump directly to level 1-5)',
   'Set brightness to level 1-5 (20%-100%)',
-  '── CLEAR VOICE ──',
+  '── CLEAR VOICE & MOVIE MODE ──',
   'Start Clear Voice / Live captions',
+  'Start Movie Mode / Stop Movie Mode (L1 closed captions)',
   'Stop Clear Voice',
   'Pause / Resume (while in Clear Voice)',
   'Stop (while in Clear Voice)',
@@ -74,9 +77,11 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Stop Copilot conversation mode',
   'Open Language Co-Pilot',
   'Translate [to es/ru/zh] <phrase>',
-  '── AI ASSISTANTS ──',
+  '── AI & TERMINALS ──',
+  'Open AI Assistant / Ask AI <question>',
+  'Open Grok / Ask Grok <question> / Ask Gemini <question>',
+  'Open Terminals / Open Claude Code',
   'Open O3 / Ask O3 <question>',
-  'Open Grok / Ask Grok <question>',
   '── COMMS & APPS ──',
   'Text <contact> (2-step SMS)',
   'Open messages / Open calls',
@@ -534,7 +539,7 @@ function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
 const WAKE_WORD_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 const DIRECT_VERB_WAKE_RE =
-  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|ask|grok|o3|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing|dim|dimmer|brighten|brighter|brightness|display|screen|set|put|change|wake)\b.*)$/i
+  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|switch|pull|ask|ai|assistant|grok|gemini|o3|terminal|terminals|claude|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing|dim|dimmer|brighten|brighter|brightness|display|screen|set|put|change|wake)\b.*)$/i
 const LOOSE_ARMED_STRIP_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo)[\s,.:;]*)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 
@@ -728,7 +733,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   if (lvlMatch?.[1]) {
     const target = lvlWordMap[lvlMatch[1]]
     if (target) {
-      const chk = validateBrightnessForClearVoice(target, getClearVoiceSettings().dimOwnVoice)
+      const chk = validateBrightnessForClearVoice(target, isClearVoiceDimFloorActive())
       if (!chk.ok) {
         showResultOverlay(chk.error || 'You cannot dim any lower with current Clear Voice settings.', 3400)
       } else {
@@ -741,7 +746,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   if (/^(?:dim\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+down|dimmer)$/.test(low)) {
     const cur = getHubPrefs().displayBrightness
     const target = Math.max(1, cur - 1) as DisplayBrightnessLevel
-    const chk = validateBrightnessForClearVoice(target, getClearVoiceSettings().dimOwnVoice)
+    const chk = validateBrightnessForClearVoice(target, isClearVoiceDimFloorActive())
     if (!chk.ok) {
       showResultOverlay(chk.error || 'You cannot dim any lower with current Clear Voice settings.', 3400)
     } else {
@@ -769,11 +774,22 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
   if (
-    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:clear\s*voice|live\s+captions?|captions?|hearing\s*assist)$/.test(
+    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:clear\s*voice|live\s+captions?|captions?|hearing\s*assist|movie\s+mode|theater\s+mode|cinema\s+mode|closed\s+captions?)$/.test(
       low
     )
   ) {
     glassesBridge?.({ screen: 'clear-voice-stop' })
+    return true
+  }
+
+  // Movie Mode (L1 closed captioning)
+  if (
+    /^(?:run|start|open|launch|enable|begin|turn\s+on|enter|show|go\s+to)\s+(?:the\s+)?(?:movie\s+mode|theater\s+mode|cinema\s+mode|closed\s+captions?)$/.test(
+      low
+    ) ||
+    /^(?:movie\s+mode|theater\s+mode|cinema\s+mode|closed\s+captions?)$/.test(low)
+  ) {
+    glassesBridge?.({ screen: 'movie-mode-start' })
     return true
   }
 
@@ -861,18 +877,12 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
-  // Grok
-  if (/^(?:open|go\s+to|show|take\s+me\s+to)\s+grok$/.test(low) || low === 'grok') {
-    setActiveGrokSessionId(null)
-    void refreshGrokSessions()
-    glassesBridge?.({ screen: 'grok' })
-    return true
-  }
-  const grokAskMatch = clean.match(/^(?:ask\s+grok|grok)[\s,:-]+(.+)$/i)
-  if (grokAskMatch?.[1]) {
+  // AI Assistant (Grok / Gemini / OpenAI / Custom)
+  const aiAskMatch = clean.match(/^(?:ask\s+(?:ai\s+assistant|assistant|ai|grok|gemini)|grok|gemini)[\s,:-]+(.+)$/i)
+  if (aiAskMatch?.[1]) {
     setActiveGrokSessionId(null)
     glassesBridge?.({ screen: 'grok' })
-    void askGrok(grokAskMatch[1].trim(), null)
+    void askGrok(aiAskMatch[1].trim(), null)
     return true
   }
 
@@ -921,7 +931,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const navMatch = clean.match(/^(?:navigate\s+to|directions\s+to|drive\s+to|take\s+me\s+to)\s+(.+)$/i)
   if (
     navMatch?.[1] &&
-    !/^(?:the\s+)?(?:grok|o3|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
+    !/^(?:the\s+)?(?:ai|ai\s+assistant|assistant|grok|gemini|o3|terminals?|claude|claude\s+code|shell|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|voice\s+notes?|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
       navMatch[1].trim()
     )
   ) {
@@ -992,18 +1002,72 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
-  // O3
-  if (/^(?:open|show|go\s+to|take\s+me\s+to)\s+o3$/.test(low) || low === 'o3') {
-    setO3Cursor(0)
-    glassesBridge?.({ screen: 'o3' })
-    return true
-  }
+  // O3 ask
   const o3AskMatch = clean.match(/^(?:ask\s+o3|o3)[\s,:-]+(.+)$/i)
   if (o3AskMatch?.[1]) {
     setO3Cursor(0)
     glassesBridge?.({ screen: 'o3' })
     void askO3(o3AskMatch[1].trim(), 'glasses')
     return true
+  }
+
+  // Registry-driven universal app launcher (covers Terminals, AI Assistant, O3, and every Hub module)
+  const strippedTarget = low
+    .replace(
+      /^(?:(?:open|launch|start|run|show|check|go\s+to|switch\s+to|take\s+me\s+to|pull\s+up)\s+)?(?:the\s+|my\s+)?/,
+      ''
+    )
+    .replace(/\s+(?:app|screen|tab|window)$/, '')
+    .trim()
+
+  for (const mod of ALL_HUB_MODULES) {
+    if (mod.id === 'status') continue
+    if (mod.voiceAliases.includes(strippedTarget)) {
+      switch (mod.id) {
+        case 'grok':
+          setActiveGrokSessionId(null)
+          void refreshGrokSessions()
+          glassesBridge?.({ screen: 'grok' })
+          return true
+        case 'o3':
+          setO3Cursor(0)
+          glassesBridge?.({ screen: 'o3' })
+          return true
+        case 'terminals':
+          glassesBridge?.({ screen: 'terminals' })
+          return true
+        case 'calendar':
+          void refreshCalendarAgenda(true)
+          glassesBridge?.({ screen: 'calendar' })
+          return true
+        case 'crypto':
+          void refreshCryptoPrices()
+          glassesBridge?.({ screen: 'crypto' })
+          return true
+        case 'email':
+          void loadEmailAccounts()
+          glassesBridge?.({ screen: 'email' })
+          return true
+        case 'spanish':
+          if (strippedTarget.includes('russian')) selectLanguage('ru')
+          else if (strippedTarget.includes('mandarin') || strippedTarget.includes('chinese')) selectLanguage('zh')
+          else if (strippedTarget.includes('spanish')) selectLanguage('es')
+          glassesBridge?.({ screen: 'spanish' })
+          return true
+        case 'messages':
+          glassesBridge?.({ screen: 'messages' })
+          return true
+        case 'calls':
+          glassesBridge?.({ screen: 'calls' })
+          return true
+        case 'nav':
+          glassesBridge?.({ screen: 'nav' })
+          return true
+        case 'notes':
+          glassesBridge?.({ screen: 'notes' })
+          return true
+      }
+    }
   }
 
   return false
@@ -1168,8 +1232,17 @@ function onG2PcmChunk(u8: Uint8Array): void {
   }
 }
 
+let lastSyncedVoiceWake: boolean | null = null
+
 async function syncWakeTap(): Promise<void> {
   const on = getHubPrefs().voiceWakeEnabled
+  if (on && lastSyncedVoiceWake === true && isBackgroundMicRunning()) {
+    return
+  }
+  if (!on && lastSyncedVoiceWake === false) {
+    return
+  }
+  lastSyncedVoiceWake = on
   if (on) {
     micError = ''
     const ok = await setBackgroundAudioTap(onG2PcmChunk)
@@ -1213,12 +1286,12 @@ export function startVoiceWakeEngine(): () => void {
     keepAliveTimer = setInterval(() => {
       if (getHubPrefs().voiceWakeEnabled && !isBackgroundMicRunning() && !isGlassesMicActive()) {
         void syncWakeTap()
-      } else {
-        emit()
       }
     }, 4000)
     subscribeHubConfig(() => {
-      void syncWakeTap()
+      if (getHubPrefs().voiceWakeEnabled !== lastSyncedVoiceWake) {
+        void syncWakeTap()
+      }
     })
   }
   return () => {

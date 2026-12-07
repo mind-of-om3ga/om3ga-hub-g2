@@ -66,29 +66,33 @@ export interface HubModuleMeta {
   desc: string
   requirementBadge: string
   requirementDetail: string
+  voiceAliases: string[]
 }
 
 export const ALL_HUB_MODULES: HubModuleMeta[] = [
   {
     id: 'o3',
-    title: 'O3 / Local AI Agent',
-    desc: 'Private local agent bridge (:8910 / Ollama / OpenAI-compatible)',
-    requirementBadge: 'NEEDS BRIDGE (:8787) + LOCAL AI',
-    requirementDetail: 'Requires companion server on Linux/Mac/Windows running your local model.',
+    title: 'O3',
+    desc: 'Optional private integration — disabled by default (future feature)',
+    requirementBadge: 'FUTURE FEATURE · OFF BY DEFAULT',
+    requirementDetail: 'Private local integration kept off by default. Enable under Advanced Settings if configured.',
+    voiceAliases: ['o3', 'o three', 'oh three'],
   },
   {
     id: 'grok',
-    title: 'Grok (Live Web + X Search)',
-    desc: 'Persistent saved chats + live web & X posts',
-    requirementBadge: 'NEEDS YOUR xAI API KEY',
-    requirementDetail: 'Requires your own xAI (Grok) API key + companion bridge (:8787).',
+    title: 'AI Assistant',
+    desc: 'Bring your own API key (Grok, Gemini, OpenAI, or Local/Custom)',
+    requirementBadge: 'BRING YOUR OWN API KEY',
+    requirementDetail: 'Supports xAI Grok (with Live Web + X Search), Gemini, OpenAI, or any OpenAI-compatible local URL.',
+    voiceAliases: ['ai', 'ai assistant', 'assistant', 'grok', 'gemini', 'ai chat', 'chat'],
   },
   {
     id: 'terminals',
-    title: 'AI Terminals',
+    title: 'Terminals',
     desc: 'Monitor & voice-command Claude Code / shell sessions',
     requirementBadge: 'NEEDS BRIDGE (:8787)',
     requirementDetail: 'Requires companion server on the Linux/Mac/Windows machine running terminals.',
+    voiceAliases: ['terminal', 'terminals', 'ai terminal', 'ai terminals', 'claude', 'claude code', 'shell', 'console'],
   },
   {
     id: 'messages',
@@ -96,6 +100,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Read verified contact threads & dictate voice replies',
     requirementBadge: 'iOS REQUIRES MAC RELAY',
     requirementDetail: 'iPhone strictly requires an always-on Mac signed into iCloud (chat.db + Continuity).',
+    voiceAliases: ['messages', 'message', 'text messages', 'texts', 'sms', 'imessage'],
   },
   {
     id: 'calls',
@@ -103,6 +108,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Missed/incoming verified contact alerts + quick SMS reply',
     requirementBadge: 'iOS REQUIRES MAC RELAY',
     requirementDetail: 'iPhone strictly requires an always-on Mac signed into FaceTime/iCloud.',
+    voiceAliases: ['calls', 'call alerts', 'missed calls', 'call log', 'phone calls'],
   },
   {
     id: 'email',
@@ -110,6 +116,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Quiet on-demand inbox reader + voice reply w/ disclaimer',
     requirementBadge: 'NEEDS BRIDGE + APP PASSWORD',
     requirementDetail: 'Requires companion bridge (:8787) + 16-char Google/IMAP App Passwords.',
+    voiceAliases: ['email', 'emails', 'inbox', 'mail'],
   },
   {
     id: 'calendar',
@@ -117,6 +124,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Upcoming daily events glance, voice event creation & 1-Tap Navigation handoff',
     requirementBadge: 'PHONE OR BRIDGE (.ICS)',
     requirementDetail: 'Local & voice events work offline; connect companion (:8787) for Google/iCloud .ics sync.',
+    voiceAliases: ['calendar', 'schedule', 'agenda', 'events'],
   },
   {
     id: 'crypto',
@@ -124,6 +132,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Live spot prices, 24h % & High/Low (BTC, ETH, BNB, XRP, SOL + custom)',
     requirementBadge: 'NO SERVER · NO API KEY',
     requirementDetail: 'Works out of the box on phone + glasses with customizable coin watchlist.',
+    voiceAliases: ['crypto', 'cryptocurrency', 'bitcoin', 'portfolio', 'coins', 'crypto tracker'],
   },
   {
     id: 'nav',
@@ -131,6 +140,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Voice destination search + live GPS street/highway turn cues, MPH & ETA',
     requirementBadge: 'NO SERVER · NO API KEY',
     requirementDetail: 'Works out of the box via GPS & OSRM (voice search uses bridge or phone STT).',
+    voiceAliases: ['navigation', 'nav', 'drive nav', 'drive navigation', 'gps', 'maps'],
   },
   {
     id: 'notes',
@@ -138,6 +148,7 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Hands-free voice capture, subject creation & note append',
     requirementBadge: 'BRIDGE OR PHONE',
     requirementDetail: 'Syncs to companion bridge (:8787) for persistent cross-device storage.',
+    voiceAliases: ['notes', 'note', 'voice notes', 'voice note'],
   },
   {
     id: 'spanish',
@@ -145,13 +156,15 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Hands-free bidirectional voice translator (Spanish, Russian & Mandarin)',
     requirementBadge: 'NEEDS GEMINI KEY OR PHONE AI',
     requirementDetail: 'Uses Gemini API key on bridge (:8787) with automatic local Phone AI fallback.',
+    voiceAliases: ['translator', 'language', 'language copilot', 'language co-pilot', 'copilot', 'co-pilot', 'spanish', 'russian', 'mandarin', 'chinese'],
   },
   {
     id: 'status',
     title: 'Online / Offline Status Row',
     desc: 'Shows live Online or Offline connection state on the Hub menu',
     requirementBadge: 'BUILT-IN · READ-ONLY',
-    requirementDetail: 'Safe read-only indicator. Manual overrides live inside Advanced.',
+    requirementDetail: 'Safe read-only indicator. Manual overrides live inside Advanced Settings.',
+    voiceAliases: ['status', 'connection status'],
   },
 ]
 
@@ -183,7 +196,7 @@ export const HOME_FAVORITE_OPTIONS: HomeFavoriteMeta[] = [
   { id: 'clearvoice', title: 'Clear Voice (CV)', shortLabel: 'CV' },
   { id: 'spanish', title: 'Language Co-Pilot (LCP)', shortLabel: 'LCP' },
   { id: 'o3', title: 'O3', shortLabel: 'O3' },
-  { id: 'grok', title: 'Grok', shortLabel: 'Grok' },
+  { id: 'grok', title: 'AI Assistant', shortLabel: 'AI' },
   { id: 'email', title: 'Email', shortLabel: 'Email' },
   { id: 'calls', title: 'Calls', shortLabel: 'Calls' },
   { id: 'calendar', title: 'Calendar (Cal)', shortLabel: 'Cal' },
@@ -460,11 +473,13 @@ export function updateHubPrefs(patch: Partial<HubPreferences>): HubPreferences {
       ? normalizeHomeFavorites(patch.homeFavorites)
       : prefs.homeFavorites,
   }
-  if (!next.connectionOverridesEnabled) {
+  if (patch.connectionOverridesEnabled === false) {
     setConnMode('auto')
   }
   prefs = next
-  hydrateDisplayBrightness(prefs.displayBrightness)
+  if (patch.displayBrightness !== undefined) {
+    hydrateDisplayBrightness(prefs.displayBrightness)
+  }
   try {
     writePersisted(LS_PREFS_KEY, JSON.stringify(prefs))
   } catch {}
@@ -479,7 +494,7 @@ export function resetHubPrefs(): HubPreferences {
   return updateHubPrefs({
     ...DEFAULT_PREFS,
     moduleOrder: [...DEFAULT_ORDER],
-    hiddenModules: [],
+    hiddenModules: [...DEFAULT_PREFS.hiddenModules],
   })
 }
 

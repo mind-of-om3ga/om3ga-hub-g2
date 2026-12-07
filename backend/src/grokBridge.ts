@@ -13,12 +13,12 @@ const XAI_URL = 'https://api.x.ai/v1/responses'
 const DEFAULT_MODEL = process.env.GROK_MODEL ?? 'grok-4.7'
 
 const HUD_SYSTEM_PROMPT =
-  'You are Grok on Chad\'s Even Realities G2 smart glasses HUD ' +
+  'You are an AI Assistant on Even Realities G2 smart glasses HUD ' +
   '(44 chars wide, 8 lines per page). Give direct, clear, factual answers. ' +
-  'Use web_search and x_search whenever current events, live X posts, ' +
-  'prices, scores, or recent info help. Plain text only: NO markdown ' +
-  'headers, NO bold asterisks, NO tables, and NO raw URLs unless asked. ' +
-  'Keep answers concise (1 to 3 short paragraphs) unless asked for depth.'
+  'Use live search tools when available and helpful for current info. ' +
+  'Plain text only: NO markdown headers, NO bold asterisks, NO tables, ' +
+  'and NO raw URLs unless asked. Keep answers concise (1 to 3 short paragraphs) ' +
+  'unless asked for depth.'
 
 export interface GrokMessage {
   role: 'user' | 'assistant'
@@ -85,7 +85,7 @@ function makeTitle(firstPrompt: string): string {
     .replace(/^[\s"'¿¡]+|[\s"'?!.,;:]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!cleaned) return 'Grok Chat'
+  if (!cleaned) return 'AI Chat'
   return cleaned.length <= 36 ? cleaned : cleaned.slice(0, 35).trimEnd() + '…'
 }
 
@@ -130,8 +130,10 @@ function extractOutputText(data: Record<string, any>): string {
 
 async function callResponsesApi(
   apiKey: string,
+  model: string,
   prompt: string,
-  session: GrokSession | null
+  session: GrokSession | null,
+  webSearch: boolean
 ): Promise<Record<string, any>> {
   const prevId = session?.lastResponseId ?? null
   let input: Array<{ role: string; content: string }>
@@ -150,10 +152,12 @@ async function callResponsesApi(
   }
 
   const body: Record<string, unknown> = {
-    model: DEFAULT_MODEL,
+    model: model || DEFAULT_MODEL,
     input,
-    tools: [{ type: 'web_search' }, { type: 'x_search' }],
     store: true,
+  }
+  if (webSearch) {
+    body.tools = [{ type: 'web_search' }, { type: 'x_search' }]
   }
   if (prevId) body.previous_response_id = prevId
 
@@ -167,6 +171,46 @@ async function callResponsesApi(
         Authorization: 'Bearer ' + apiKey,
       },
       body: JSON.stringify(body),
+      signal: ctl.signal,
+    })
+    const json = (await res.json().catch(() => ({}))) as Record<string, any>
+    if (!res.ok) {
+      const detail =
+        json?.error?.message ?? json?.error ?? ('HTTP ' + String(res.status))
+      throw new Error(String(detail))
+    }
+    return json
+  } finally {
+    clearTimeout(t)
+  }
+}
+
+async function callOpenAiCompatApi(
+  endpointUrl: string,
+  apiKey: string,
+  model: string,
+  prompt: string,
+  session: GrokSession | null
+): Promise<Record<string, any>> {
+  const history = (session?.messages ?? []).slice(-12).map((m) => ({
+    role: m.role,
+    content: m.text,
+  }))
+  const messages = [
+    { role: 'system', content: HUD_SYSTEM_PROMPT },
+    ...history,
+    { role: 'user', content: prompt },
+  ]
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey
+
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), 120_000)
+  try {
+    const res = await fetch(endpointUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model, messages }),
       signal: ctl.signal,
     })
     const json = (await res.json().catch(() => ({}))) as Record<string, any>
@@ -246,9 +290,30 @@ export async function grokAskHandler(
     return
   }
 
-  const apiKey = loadApiKey()
-  if (!apiKey) {
-    const msg = 'Missing XAI_API_KEY in ~/.cc-g2/grok.env'
+  const rawProvider = String(req.body?.provider ?? 'grok').trim().toLowerCase()
+  const provider =
+    rawProvider === 'gemini' || rawProvider === 'openai' || rawProvider === 'custom'
+      ? rawProvider
+      : 'grok'
+  const bodyKey = String(req.body?.apiKey ?? '').trim()
+  const bodyModel = String(req.body?.model ?? '').trim()
+  const bodyBaseUrl = String(req.body?.baseUrl ?? '').trim()
+  const webSearch = req.body?.webSearch !== false
+
+  const apiKey =
+    provider === 'grok'
+      ? bodyKey || loadApiKey()
+      : provider === 'gemini'
+        ? bodyKey || (process.env.GEMINI_API_KEY ?? '').trim()
+        : provider === 'openai'
+          ? bodyKey || (process.env.OPENAI_API_KEY ?? '').trim()
+          : bodyKey
+
+  if (provider !== 'custom' && !apiKey) {
+    const msg =
+      provider === 'grok'
+        ? 'Missing API key. Add your key in AI Assistant settings or ~/.cc-g2/grok.env'
+        : `Missing ${provider.toUpperCase()} API key. Add it in AI Assistant settings.`
     res.status(500).json({
       ok: false,
       error: msg,
@@ -257,33 +322,55 @@ export async function grokAskHandler(
     return
   }
 
+  const reqModel =
+    bodyModel ||
+    (provider === 'gemini'
+      ? 'gemini-2.5-flash'
+      : provider === 'openai'
+        ? 'gpt-4.1-mini'
+        : provider === 'custom'
+          ? 'llama3.2'
+          : DEFAULT_MODEL)
+
   let session = requestedId
     ? (sessions.find((s) => s.id === requestedId) ?? null)
     : null
 
   try {
     let data: Record<string, any>
-    try {
-      data = await callResponsesApi(apiKey, text, session)
-    } catch (firstErr) {
-      if (session?.lastResponseId) {
-        console.warn(
-          '[grok] previous_response_id expired, replaying history:',
-          (firstErr as Error).message
-        )
-        session.lastResponseId = null
-        data = await callResponsesApi(apiKey, text, session)
-      } else {
-        throw firstErr
+    if (provider === 'grok') {
+      try {
+        data = await callResponsesApi(apiKey, reqModel, text, session, webSearch)
+      } catch (firstErr) {
+        if (session?.lastResponseId) {
+          console.warn(
+            '[ai] previous_response_id expired, replaying history:',
+            (firstErr as Error).message
+          )
+          session.lastResponseId = null
+          data = await callResponsesApi(apiKey, reqModel, text, session, webSearch)
+        } else {
+          throw firstErr
+        }
       }
+    } else {
+      const base =
+        provider === 'gemini'
+          ? 'https://generativelanguage.googleapis.com/v1beta/openai'
+          : provider === 'openai'
+            ? 'https://api.openai.com/v1'
+            : (bodyBaseUrl || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '')
+      const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`
+      data = await callOpenAiCompatApi(endpoint, apiKey, reqModel, text, session)
     }
 
     const rawReply = extractOutputText(data) || '(no response)'
     const reply = cleanForHud(rawReply) || rawReply
     const pages = paginateText(reply, cols, rows)
-    const respId = typeof data?.id === 'string' ? data.id : null
+    const respId =
+      provider === 'grok' && typeof data?.id === 'string' ? data.id : null
     const usedModel =
-      typeof data?.model === 'string' ? data.model : DEFAULT_MODEL
+      typeof data?.model === 'string' ? data.model : reqModel
     const now = Date.now()
 
     if (!session) {
@@ -318,9 +405,9 @@ export async function grokAskHandler(
       session: summarize(session),
     })
   } catch (err) {
-    const msg = (err as Error).message || 'Grok API request failed'
-    console.error('[grok] error:', msg)
-    const errText = 'Grok error: ' + msg
+    const msg = (err as Error).message || 'AI API request failed'
+    console.error('[ai] error:', msg)
+    const errText = 'AI error: ' + msg
     res.status(502).json({
       ok: false,
       error: msg,

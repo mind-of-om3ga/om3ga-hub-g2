@@ -1,7 +1,7 @@
 export type DisplayBrightnessLevel = 1 | 2 | 3 | 4 | 5
 
 export const DIM_FLOOR_ERROR =
-  'You cannot dim any lower with current Clear Voice settings.'
+  'Level 1 is locked while Clear Voice Dim Own Voice is active. Turn off Dim Own Voice or use Movie Mode.'
 
 const subs = new Set<() => void>()
 let displayOff = false

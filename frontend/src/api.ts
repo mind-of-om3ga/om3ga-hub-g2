@@ -237,12 +237,16 @@ export async function transcribeWakeAudio(pcm: Uint8Array): Promise<string> {
     markPcReachable(true)
     return (body.text ?? '').trim()
   } catch {
-    markPcReachable(false)
-    try {
-      return await transcribeOfflineBounded(pcm, 6000)
-    } catch {
-      return ''
+    // Let offlineEngine's 3-miss health probe decide offline state instead of
+    // stalling the UI thread on single-threaded WASM after one transient error.
+    if (shouldUsePhoneAi()) {
+      try {
+        return await transcribeOfflineBounded(pcm, 6000)
+      } catch {
+        return ''
+      }
     }
+    return ''
   } finally {
     clearTimeout(timer)
   }
@@ -293,7 +297,9 @@ export async function transcribeClearVoiceAudio(
       voiceprintSamples: typeof body.voiceprintSamples === 'number' ? body.voiceprintSamples : 0,
     }
   } catch {
-    markPcReachable(false)
+    if (!shouldUsePhoneAi()) {
+      return { text: '', speakerSim: null, voiceprintSamples: 0 }
+    }
     lastClearVoiceEngine = 'local'
     try {
       const text = await transcribeOfflineBounded(pcm, 6000)

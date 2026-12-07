@@ -44,6 +44,7 @@ export interface ClearVoiceSettings {
 
 export interface ClearVoiceState {
   active: boolean
+  movieMode: boolean
   frozen: boolean
   blinkOn: boolean
   transcribing: boolean
@@ -161,6 +162,8 @@ function saveSettings(s: ClearVoiceSettings): void {
 
 let settings: ClearVoiceSettings = loadSettings()
 let active = false
+let movieMode = false
+let preMovieBrightness: DisplayBrightnessLevel | null = null
 let frozen = false
 let blinkOn = true
 let blinkTimer: ReturnType<typeof setTimeout> | null = null
@@ -303,9 +306,14 @@ export function getClearVoiceGateLabel(g: ClearVoiceGate = settings.gate): strin
   return GATE_PARAMS[g].label
 }
 
+export function isClearVoiceDimFloorActive(): boolean {
+  return active && !movieMode && settings.dimOwnVoice
+}
+
 export function getClearVoiceState(): ClearVoiceState {
   return {
     active,
+    movieMode,
     frozen,
     blinkOn,
     transcribing,
@@ -374,7 +382,7 @@ export function toggleClearVoiceDimOwnVoice(): boolean {
   const nextVal = !settings.dimOwnVoice
   settings = { ...settings, dimOwnVoice: nextVal }
   saveSettings(settings)
-  if (nextVal && getHubPrefs().displayBrightness <= 1) {
+  if (active && !movieMode && nextVal && getHubPrefs().displayBrightness <= 1) {
     updateHubPrefs({ displayBrightness: 2 })
   }
   if (active) {
@@ -655,7 +663,7 @@ function dedupeOverlapPrefix(prevText: string, nextText: string): string {
 }
 
 const STOP_CLEAR_VOICE_RE =
-  /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:stop|close|exit|end|quit|turn\s+off|shut\s+off)(?:\s+(?:clear\s*voice|captions?|live\s+captions?|hearing\s*assist))?/i
+  /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega|a\s*mega|amiga)[\s,.:;-]+(?:stop|close|exit|end|quit|turn\s+off|shut\s+off)(?:\s+(?:the\s+)?(?:clear\s*voice|captions?|live\s+captions?|closed\s+captions?|hearing\s*assist|movie(?:\s+mode)?|theater\s+mode|cinema\s+mode|app))?/i
 
 const PAUSE_CLEAR_VOICE_RE =
   /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:pause|freeze|hold)(?:\s+(?:clear\s*voice|captions?|live\s+captions?))?/i
@@ -676,7 +684,7 @@ const BRIGHTEN_STEP_CV_RE =
   /(?:hey|hi|ok|okay|yo)?[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+(?:brighten\s+(?:the\s+)?(?:display|glasses|screen)|brightness\s+up)/i
 
 const STRICT_HEY_OMEGA_CV_RE =
-  /(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b/i
+  /(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega|a\s*mega|amiga)\b/i
 
 function allowsCvVoiceCmd(text: string): boolean {
   return Boolean(getHubPrefs().quickOmegaCommands) || STRICT_HEY_OMEGA_CV_RE.test(text)
@@ -807,7 +815,7 @@ async function processNextClearVoiceJob(): Promise<void> {
     if (lvlMatch?.[1]) {
       const target = WORD_TO_LVL[lvlMatch[1].toLowerCase()]
       if (target) {
-        const chk = validateBrightnessForClearVoice(target, settings.dimOwnVoice)
+        const chk = validateBrightnessForClearVoice(target, isClearVoiceDimFloorActive())
         if (!chk.ok) {
           flashClearVoiceStatus(chk.error || 'Cannot dim any lower', 3200)
         } else {
@@ -820,7 +828,7 @@ async function processNextClearVoiceJob(): Promise<void> {
     if (DIM_STEP_CV_RE.test(rawText)) {
       const cur = getHubPrefs().displayBrightness
       const target = Math.max(1, cur - 1) as DisplayBrightnessLevel
-      const chk = validateBrightnessForClearVoice(target, settings.dimOwnVoice)
+      const chk = validateBrightnessForClearVoice(target, isClearVoiceDimFloorActive())
       if (!chk.ok) {
         flashClearVoiceStatus(chk.error || 'Cannot dim any lower', 3200)
       } else {
@@ -837,7 +845,10 @@ async function processNextClearVoiceJob(): Promise<void> {
       return
     }
 
-    if (STOP_CLEAR_VOICE_RE.test(rawText)) {
+    if (
+      STOP_CLEAR_VOICE_RE.test(rawText) ||
+      /\b(?:stop|exit|end|close|quit)\s+(?:the\s+)?(?:movie|theater|cinema)\s+mode\b/i.test(rawText)
+    ) {
       void stopClearVoice()
       return
     }
@@ -854,7 +865,7 @@ async function processNextClearVoiceJob(): Promise<void> {
 
     if (HALLUCINATION_RE.test(rawText)) return
 
-    if (settings.filterSelf && spk.isSelfForFilter) {
+    if (!movieMode && settings.filterSelf && spk.isSelfForFilter) {
       selfSkippedCount++
       emit()
       return
@@ -868,7 +879,7 @@ async function processNextClearVoiceJob(): Promise<void> {
     stopBlinkLoop()
     entries = [
       ...entries.slice(-(MAX_ENTRIES - 1)),
-      { id: nextEntryId++, text: deduped, ts: Date.now(), peakRms: job.peakRms, isSelf: spk.isSelfForDim },
+      { id: nextEntryId++, text: deduped, ts: Date.now(), peakRms: job.peakRms, isSelf: movieMode ? false : spk.isSelfForDim },
     ]
     emit()
   } finally {
@@ -910,7 +921,7 @@ function onClearVoicePcmChunk(u8: Uint8Array, meta?: AudioFrameMeta): void {
   }
   const rms = Math.sqrt(sumSq / sampleCount)
   const now = Date.now()
-  const gp = GATE_PARAMS[settings.gate]
+  const gp = GATE_PARAMS[movieMode ? 'wide' : settings.gate]
   const thresh = Math.min(0.055, Math.max(gp.minThresh, ambientFloor * gp.mult))
 
   const role = (meta?.speakerRole || '').toLowerCase()
@@ -974,7 +985,20 @@ function onClearVoicePcmChunk(u8: Uint8Array, meta?: AudioFrameMeta): void {
 }
 
 export async function startClearVoice(): Promise<void> {
-  if (active) return
+  if (active && !movieMode) return
+  if (active && movieMode) {
+    movieMode = false
+    if (preMovieBrightness !== null) {
+      updateHubPrefs({ displayBrightness: preMovieBrightness })
+      preMovieBrightness = null
+    }
+    if (settings.dimOwnVoice && getHubPrefs().displayBrightness <= 1) {
+      updateHubPrefs({ displayBrightness: 2 })
+    }
+    flashClearVoiceStatus('Clear Voice Mode', 1500)
+    return
+  }
+  movieMode = false
   setDisplayOff(false)
   if (settings.dimOwnVoice && getHubPrefs().displayBrightness <= 1) {
     updateHubPrefs({ displayBrightness: 2 })
@@ -1004,13 +1028,54 @@ export async function startClearVoice(): Promise<void> {
   }
 }
 
+export async function startMovieMode(): Promise<void> {
+  if (active && movieMode) return
+  if (!movieMode) {
+    preMovieBrightness = getHubPrefs().displayBrightness
+  }
+  movieMode = true
+  setDisplayOff(false)
+  updateHubPrefs({ displayBrightness: 1 })
+  if (active) {
+    frozen = false
+    entries = []
+    flashClearVoiceStatus('Movie Mode · L1 CC', 1800)
+    emit()
+    return
+  }
+  active = true
+  frozen = false
+  entries = []
+  savedThisSession = false
+  selectedAction = 0
+  scrollOffset = 0
+  inSpeech = false
+  lastConfirmedSelfMs = 0
+  lastConfirmedOtherMs = 0
+  jobQueue.length = 0
+  micError = ''
+  statusFlash = 'Movie Mode · L1 CC'
+  statusFlashUntil = Date.now() + 1800
+  const ok = await setClearVoiceAudioTap(onClearVoicePcmChunk)
+  if (!ok) {
+    micError = 'Waiting for G2 glasses BLE audio...'
+  }
+  if (entries.length === 0) {
+    startBlinkImmediate()
+  } else {
+    emit()
+  }
+}
+
 export async function stopClearVoice(): Promise<void> {
   if (!active) return
-  if (settings.saveOnExit && entries.length > 0 && !savedThisSession) {
+  const wasMovie = movieMode
+  if (!wasMovie && settings.saveOnExit && entries.length > 0 && !savedThisSession) {
     savedThisSession = true
     void saveClearVoiceToNotes()
   }
   active = false
+  movieMode = false
   frozen = false
   inSpeech = false
   lastConfirmedSelfMs = 0
@@ -1018,5 +1083,10 @@ export async function stopClearVoice(): Promise<void> {
   jobQueue.length = 0
   stopBlinkLoop()
   await setClearVoiceAudioTap(null)
+  if (wasMovie && preMovieBrightness !== null) {
+    const restore = preMovieBrightness
+    preMovieBrightness = null
+    updateHubPrefs({ displayBrightness: restore })
+  }
   emit()
 }

@@ -87,6 +87,7 @@ import {
   getClearVoiceSettings,
   getClearVoiceGateLabel,
   startClearVoice,
+  startMovieMode,
   stopClearVoice,
 } from '../../clearVoiceClient'
 import {
@@ -356,7 +357,7 @@ function labelForHubModule(id: HubModuleId, termCount: number): string {
     case 'o3':
       return 'O3'
     case 'grok':
-      return 'GROK'
+      return 'AI ASSISTANT'
     case 'terminals':
       return `TERMINALS (${termCount})`
     case 'messages':
@@ -957,6 +958,11 @@ registerGlassesVoiceBridge((cmd) => {
     void startClearVoice()
     return
   }
+  if (cmd.screen === 'movie-mode-start') {
+    shadeOpen = false
+    void startMovieMode()
+    return
+  }
   if (cmd.screen === 'clear-voice-stop') {
     void stopClearVoice()
     return
@@ -1459,7 +1465,7 @@ function centeredX(text: string): number {
 function centerHomePxLine(text: string): string {
   const clipped = truncate(text, FULL_COLS)
   const textPx = estimateG2TextPx(clipped)
-  const padSpaces = Math.max(0, Math.round((576 - textPx) / 2 / 6.0))
+  const padSpaces = Math.max(0, Math.floor((576 - textPx) / 2 / 5.6))
   return ' '.repeat(padSpaces) + clipped
 }
 
@@ -1470,7 +1476,7 @@ function buildHomeFavoritesParts(): { text: string; baseX: number } {
   const plainLabels = favs.map((id) => getHomeFavoriteShortLabel(id))
   const parts = plainLabels.map((lbl, i) => (i === homeFavIndex ? `[${lbl}]` : lbl))
   const baseLine = plainLabels.join(' / ')
-  const widthSample = homeFavIndex >= 0 ? `${baseLine}[]` : baseLine
+  const widthSample = baseLine
   return {
     text: parts.join(' / '),
     baseX: centeredX(widthSample),
@@ -1513,20 +1519,21 @@ function renderHomeClockTile(
   try {
     const W = 200
     const H = 68
-    const c = document.createElement('canvas')
-    c.width = W
-    c.height = H
-    const ctx = c.getContext('2d')
-    if (!ctx) return null
+    const SW = 240
+    const scratch = document.createElement('canvas')
+    scratch.width = SW
+    scratch.height = H
+    const sctx = scratch.getContext('2d')
+    if (!sctx) return null
 
     const maxVal = brightnessMaxByte(brightnessLevel)
     const fg = `rgb(${maxVal},${maxVal},${maxVal})`
 
-    ctx.fillStyle = '#000000'
-    ctx.fillRect(0, 0, W, H)
-    ctx.fillStyle = fg
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'alphabetic'
+    sctx.fillStyle = '#000000'
+    sctx.fillRect(0, 0, SW, H)
+    sctx.fillStyle = fg
+    sctx.textAlign = 'left'
+    sctx.textBaseline = 'alphabetic'
 
     let digitPx = 58
     let suffixPx = 26
@@ -1534,27 +1541,54 @@ function renderHomeClockTile(
     let digitsW = 0
     let suffixW = 0
 
-    while (digitPx >= 42) {
-      ctx.font = `200 ${digitPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
-      digitsW = ctx.measureText(parts.digits).width
-      ctx.font = `300 ${suffixPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
-      suffixW = ctx.measureText(parts.suffix).width
-      if (digitsW + gap + suffixW <= W - 12) break
+    while (digitPx >= 40) {
+      sctx.font = `200 ${digitPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
+      digitsW = sctx.measureText(parts.digits).width
+      sctx.font = `300 ${suffixPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
+      suffixW = sctx.measureText(parts.suffix).width
+      if (digitsW + gap + suffixW <= W - 14) break
       digitPx -= 2
       suffixPx = Math.max(20, Math.round(digitPx * 0.45))
     }
 
-    const totalW = digitsW + gap + suffixW
-    const startX = Math.round((W - totalW) / 2)
+    const drawStartX = 16
     const baselineY = Math.round(H * 0.78)
 
-    ctx.font = `200 ${digitPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
-    ctx.fillText(parts.digits, startX, baselineY)
+    sctx.font = `200 ${digitPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
+    sctx.fillText(parts.digits, drawStartX, baselineY)
 
-    ctx.font = `300 ${suffixPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
-    ctx.fillText(parts.suffix, startX + digitsW + gap, baselineY)
+    sctx.font = `300 ${suffixPx}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", Arial, sans-serif`
+    sctx.fillText(parts.suffix, drawStartX + digitsW + gap, baselineY)
 
-    quantize4LevelGray(ctx, W, H, maxVal)
+    quantize4LevelGray(sctx, SW, H, maxVal)
+
+    // Measure actual lit pixel bounding box so 9:59pm and 10:00pm self-center identically
+    const sImg = sctx.getImageData(0, 0, SW, H).data
+    let minX = SW
+    let maxX = -1
+    for (let y = 0; y < H; y++) {
+      const rowOff = y * SW * 4
+      for (let x = 0; x < SW; x++) {
+        if (sImg[rowOff + x * 4]! > 0) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+        }
+      }
+    }
+
+    const c = document.createElement('canvas')
+    c.width = W
+    c.height = H
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, W, H)
+
+    if (maxX >= minX) {
+      const inkW = Math.min(W, maxX - minX + 1)
+      const dstX = Math.max(0, Math.round((W - inkW) / 2))
+      ctx.drawImage(scratch, minX, 0, inkW, H, dstX, 0, inkW, H)
+    }
 
     const tile: Om3gaHomeClockTile = {
       id: 2,
@@ -1595,8 +1629,8 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
 
   const topText = 'OM3GA HUB'
   const topX = centeredX(topText)
-  const dateX = centeredX(dateStr)
-  const statusX = centeredX(statusStr)
+  const dateX = centeredX(dateStr.replace(/\d/g, '8'))
+  const statusX = centeredX(statusStr.replace(/\d/g, '8').replace(/Offline/g, 'Online'))
   const favX = fav.baseX
 
   return {
@@ -1608,7 +1642,7 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
     statusX,
     favText: fav.text,
     favX,
-    layoutKey: `${topX}|${dateX}|${statusX}|${favX}`,
+    layoutKey: `v3-xstable|${topX}|${dateX}|${statusX}|${favX}`,
     textColor: getDisplayTextColor(),
     clockImageKey: `fast1-thin200|${parts.full}|${bLvl}`,
     clockTile,
@@ -1694,8 +1728,8 @@ function buildClearVoiceMultiRows(): { layoutKey: string; rows: ClearVoiceRowSpe
   if (!isClearVoiceActive()) return null
 
   const cv = getClearVoiceState()
-  // When Dim Own Voice is OFF, use the original single-container Clear Voice layout
-  if (!cv.dimOwnVoice) return null
+  // When Dim Own Voice is OFF or in Movie Mode, use the clean single-container layout
+  if (!cv.dimOwnVoice || cv.movieMode) return null
 
   const activeColor = getDisplayTextColor()
   const dimColor = getOwnVoiceDimTextColor()
@@ -1869,15 +1903,25 @@ function renderClearVoiceScreen() {
   const engTag = cv.engine === 'local' ? 'LOCAL' : 'PC'
   const footer = cv.statusFlash
     ? truncate(cv.statusFlash, FULL_COLS)
-    : cv.frozen
-      ? `PAUSED · "Hey Omega resume" · 2tap: exit`
-      : `say "Hey Omega stop" · 2tap: exit`
+    : cv.movieMode
+      ? cv.frozen
+        ? `MOVIE CC PAUSED · 2tap: exit`
+        : `MOVIE CC · 2tap: exit`
+      : cv.frozen
+        ? `PAUSED · "Hey Omega resume" · 2tap: exit`
+        : `say "Hey Omega stop" · 2tap: exit`
 
-  if (cv.clearView) {
+  if (cv.clearView || cv.movieMode) {
     const VISIBLE = 4
     const lines = [line(' '), line(' '), line(' '), line(' '), line(' ')]
     if (allLines.length === 0) {
-      const waitTxt = cv.micError ? cv.micError : cv.blinkOn ? '[Listening...]' : ' '
+      const waitTxt = cv.micError
+        ? cv.micError
+        : cv.blinkOn
+          ? cv.movieMode
+            ? '[Movie CC Ready]'
+            : '[Listening...]'
+          : ' '
       lines.push(line(' '), line(' '), line(centerHudLine(waitTxt)), line(' '))
     } else {
       const slice = allLines.slice(-VISIBLE)
@@ -2026,7 +2070,7 @@ function renderGrokSessionsList(
   const idx = Math.max(0, Math.min(highlightedIndex, totalItems - 1))
   const VISIBLE_ROWS = 8
   const startRow = idx >= VISIBLE_ROWS ? idx - VISIBLE_ROWS + 1 : 0
-  const hdr = fitHeader(`◆ GROK (${sessions.length})`, headerStatus())
+  const hdr = fitHeader(`◆ AI ASSISTANT (${sessions.length})`, headerStatus())
   const lines = [line(hdr)]
   for (let r = 0; r < VISIBLE_ROWS; r++) {
     const itemIdx = startRow + r
@@ -2045,7 +2089,7 @@ function renderGrokSessionsList(
     }
   }
   if (sessions.length === 0) {
-    lines.push(line('  Double-tap + NEW CHAT to ask Grok'))
+    lines.push(line('  Double-tap + NEW CHAT to ask AI'))
   }
   lines.push(line('swipe: choose · 2tap: new/open/back', 'meta'))
   return { lines }
@@ -2064,7 +2108,7 @@ function renderGrokChatDetail() {
   const pageIdx = Math.min(cur, pageCount - 1)
   const clock = currentClock()
 
-  const chatTitle = active ? truncate(active.title, 20) : 'NEW GROK CHAT'
+  const chatTitle = active ? truncate(active.title, 20) : 'NEW AI CHAT'
   const pgTag =
     pages && pageCount > 1
       ? ` · P.${String(pageIdx + 1)}/${String(pageCount)}`
@@ -2073,7 +2117,7 @@ function renderGrokChatDetail() {
   const lines = [line(hdr)]
 
   if (busy) {
-    lines.push(line('◐ Asking Grok (' + String(getGrokBusySec()) + 's)…'))
+    lines.push(line('◐ Asking AI (' + String(getGrokBusySec()) + 's)…'))
   } else if (pages && pages.length > 0) {
     const pg = pages[pageIdx] ?? []
     for (const r of pg.slice(0, 8)) {
@@ -2090,7 +2134,7 @@ function renderGrokChatDetail() {
   if (busy) {
     footer = onBack
       ? '[‹ 2tap: all grok chats] · up: wait'
-      : '◐ Waiting on Grok… · swipe dn: back'
+      : '◐ Waiting on AI… · swipe dn: back'
   } else if (onDelete) {
     footer = '[✕ 2tap: delete chat] · swipe up: back'
   } else if (onBack) {
