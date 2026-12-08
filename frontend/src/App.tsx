@@ -25,11 +25,11 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: strin
 function Shell() {
   return (
     <AppErrorBoundary>
-      <div className="min-h-dvh flex flex-col bg-bg">
+      <div className="min-h-dvh block bg-bg">
         <div className="sticky top-0 z-30 bg-bg">
           <NavHeader title="OM3GA Hub" />
         </div>
-        <main className="om3ga-large-ui px-3 pt-2 pb-10 space-y-4">
+        <main className="om3ga-large-ui px-3 pt-2 pb-12 space-y-4" style={{ paddingBottom: "calc(48px + env(safe-area-inset-bottom, 0px))" }}>
           <HubCustomizerCard />
         </main>
         <AppGlasses />

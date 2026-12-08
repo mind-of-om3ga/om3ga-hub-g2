@@ -1,3 +1,4 @@
+import { setDisplayOff } from './displayState'
 import { readPersistedSync, writePersisted, registerPersistedKey } from './persistStorage'
 
 export type DistanceUnit = 'mi' | 'km'
@@ -942,7 +943,7 @@ export async function startDriveNavigationResolved(dest: {
     ].slice(0, 6)
     writePersisted(LS_NAV_RECENT_KEY, JSON.stringify(recentDests))
 
-    pendingGlassesAutoOpen = true
+    setDisplayOff(false)
     pendingGlassesAutoOpen = true
     navBusy = false
     void acquireWakeLock()

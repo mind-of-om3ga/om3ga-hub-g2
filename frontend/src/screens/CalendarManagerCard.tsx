@@ -10,6 +10,7 @@ import {
   getCalendarError,
   getCalendarSourceStatuses,
   getCustomCalendarSources,
+  getConnectedCalendarNames,
   refreshCalendarAgenda,
   createCalendarEvent,
   deleteCalendarEvent,
@@ -431,10 +432,27 @@ export function CalendarManagerCard() {
           ))}
         </div>
 
+        {/* Calendar Source Indicator */}
+        {(() => {
+          const connectedNames = getConnectedCalendarNames()
+          return connectedNames.length === 0 ? (
+            <div className="rounded border border-amber-600/30 bg-amber-500/10 px-2.5 py-2 text-xs leading-snug">
+              <strong>○ No calendar connected.</strong> Tap <strong>+ Connect Feed</strong> below to link Google, iCloud, or Outlook. Events added with <strong>+ Event</strong> are saved locally in OM3GA Hub only.
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-dim">
+              <Badge>● Connected</Badge>
+              <span className="font-medium">Source: {connectedNames.join(', ')}</span>
+            </div>
+          )
+        })()}
+
         {/* Upcoming Agenda List */}
         {events.length === 0 ? (
           <div className="rounded border border-white/10 bg-black/20 p-3 text-xs text-text-dim">
-            No scheduled events in this view. Tap <strong>+ Event</strong>, speak an event on your G2s, or connect your Google/iCloud <strong>.ics</strong> feed below.
+            {getConnectedCalendarNames().length === 0
+              ? 'No calendar connected — nothing synced yet. Connect a feed below, or tap + Event to save a local OM3GA reminder.'
+              : 'No scheduled events in this view.'}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -497,6 +515,12 @@ export function CalendarManagerCard() {
             + Connect Feed
           </Button>
         </div>
+
+        {customFeeds.length === 0 && statuses.filter((st) => st.status === 'ok').length === 0 && (
+          <div className="text-xs text-text-dim">
+            No calendar connected yet. Tap <strong>+ Connect Feed</strong> to link a Google, iCloud, or Outlook calendar.
+          </div>
+        )}
 
         {customFeeds.length > 0 && (
           <div className="space-y-1.5">

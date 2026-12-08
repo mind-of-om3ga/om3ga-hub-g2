@@ -43,6 +43,8 @@ import {
   getGrokSessions, getActiveGrokSessionId, setActiveGrokSessionId,
   getActiveGrokSession, getGrokDisplayPages, isGrokBusy, getGrokBusySec,
   getGrokCursor, setGrokCursor, refreshGrokSessions, deleteGrokSession,
+  getWiredAiSlots, getActiveAiSlotId, setActiveAiSlotId,
+  getActiveAiDisplayName, getAiSlotDisplayName,
   type GrokSessionSummary,
 } from '../../grokClient'
 import {
@@ -56,7 +58,7 @@ import {
   setActiveCalendarEventId, refreshCalendarAgenda, getEventsForRange,
   getCalendarRange, cycleCalendarRange, getActiveCalendarEvent,
   formatEventWindowFull, formatEventDayPrefix, formatEventTimeShort,
-  deleteCalendarEvent, type CalendarEvent,
+  deleteCalendarEvent, getConnectedCalendarNames, type CalendarEvent,
 } from '../../calendarClient'
 import {
   refreshCryptoPrices, getTrackedCoins, getCoinQuote, formatPriceShort,
@@ -357,7 +359,7 @@ function labelForHubModule(id: HubModuleId, termCount: number): string {
     case 'o3':
       return 'O3'
     case 'grok':
-      return 'AI ASSISTANT'
+      return 'AI CHAT'
     case 'terminals':
       return `TERMINALS (${termCount})`
     case 'messages':
@@ -1608,6 +1610,13 @@ function renderHomeClockTile(
 }
 
 function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
+  if (consumePendingGlassesAutoOpen()) {
+    setDisplayOff(false)
+    currentView = 'nav'
+    shadeOpen = false
+    shadeTabArmed = false
+    return null
+  }
   if (currentView !== 'home') return null
   if (isDisplayOff()) return null
   if (getVoiceWakeOverlayState() !== 'off') return null
@@ -1749,19 +1758,17 @@ function buildClearVoiceMultiRows(): { layoutKey: string; rows: ClearVoiceRowSpe
     const rows: ClearVoiceRowSpec[] = []
     if (wrapped.length === 0) {
       const waitTxt = cv.micError ? cv.micError : cv.blinkOn ? '[Listening...]' : ' '
-      for (let i = 0; i < VISIBLE; i++) {
-        rows.push({
-          id: 10 + i,
-          name: `cv_r${i}`,
-          x: 0,
-          y: rowY[i]!,
-          w: W,
-          h: 28,
-          content: i === 2 ? centerHudLine(waitTxt) : ' ',
-          textColor: activeColor,
-          isEventCapture: 0,
-        })
-      }
+      rows.push({
+        id: 10,
+        name: 'cv_r0',
+        x: 0,
+        y: 116,
+        w: W,
+        h: 32,
+        content: centerHudLine(waitTxt),
+        textColor: activeColor,
+        isEventCapture: 0,
+      })
     } else {
       const slice = wrapped.slice(-VISIBLE)
       while (slice.length < VISIBLE) slice.unshift({ text: ' ', isSelf: false })
@@ -1913,7 +1920,7 @@ function renderClearVoiceScreen() {
 
   if (cv.clearView || cv.movieMode) {
     const VISIBLE = 4
-    const lines = [line(' '), line(' '), line(' '), line(' '), line(' ')]
+    const lines: ReturnType<typeof line>[] = []
     if (allLines.length === 0) {
       const waitTxt = cv.micError
         ? cv.micError
@@ -1922,11 +1929,22 @@ function renderClearVoiceScreen() {
             ? '[Movie CC Ready]'
             : '[Listening...]'
           : ' '
-      lines.push(line(' '), line(' '), line(centerHudLine(waitTxt)), line(' '))
+      lines.push(
+        line(' '),
+        line(' '),
+        line(' '),
+        line(' '),
+        line(centerHudLine(waitTxt)),
+        line(' '),
+        line(' '),
+        line(' '),
+        line(' ')
+      )
     } else {
+      lines.push(line(' '), line(' '), line(' '), line(' '), line(' '))
       const slice = allLines.slice(-VISIBLE)
       while (slice.length < VISIBLE) slice.unshift(' ')
-      for (const s of slice) lines.push(line(s))
+      for (const txt of slice) lines.push(line(txt))
     }
     lines.push(line(footer, 'meta'))
     return { lines }
@@ -2062,26 +2080,55 @@ function renderO3View() {
   return { lines }
 }
 
+function renderAiProviderPicker(highlightedIndex: number) {
+  const wired = getWiredAiSlots()
+  const totalItems = wired.length + 1
+  const idx = Math.max(0, Math.min(highlightedIndex, totalItems - 1))
+  const hdr = fitHeader('◆ AI CHAT', headerStatus())
+  const lines = [line(hdr)]
+  for (let i = 0; i < totalItems; i++) {
+    const isSel = i === idx
+    if (i === 0) {
+      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+    } else {
+      const slot = wired[i - 1]!
+      const name = getAiSlotDisplayName(slot).toUpperCase()
+      const row = truncate(`● ${name}`, isSel ? 39 : 41)
+      lines.push(line(isSel ? `[${row}]` : ` ${row}`))
+    }
+  }
+  while (lines.length < 9) lines.push(line(''))
+  lines.push(line('swipe: choose AI · 2tap: open', 'meta'))
+  return { lines }
+}
+
 function renderGrokSessionsList(
   sessions: GrokSessionSummary[],
   highlightedIndex: number
 ) {
+  const wired = getWiredAiSlots()
+  const activeSlotId = getActiveAiSlotId()
+  if (wired.length > 1 && !activeSlotId) {
+    return renderAiProviderPicker(highlightedIndex)
+  }
+  const providerName = getActiveAiDisplayName()
+  const provUpper = providerName.toUpperCase()
   const totalItems = sessions.length + 2
   const idx = Math.max(0, Math.min(highlightedIndex, totalItems - 1))
   const VISIBLE_ROWS = 8
   const startRow = idx >= VISIBLE_ROWS ? idx - VISIBLE_ROWS + 1 : 0
-  const hdr = fitHeader(`◆ AI ASSISTANT (${sessions.length})`, headerStatus())
+  const hdr = fitHeader(`◆ ${provUpper} (${sessions.length})`, headerStatus())
+  const backLbl = wired.length > 1 ? '‹ BACK TO AI CHAT' : '‹ BACK TO OM3GA HUB'
   const lines = [line(hdr)]
   for (let r = 0; r < VISIBLE_ROWS; r++) {
     const itemIdx = startRow + r
     if (itemIdx >= totalItems) break
     const isSel = itemIdx === idx
     if (itemIdx === 0) {
-      lines.push(
-        line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB')
-      )
+      lines.push(line(isSel ? `[${backLbl}]` : ` ${backLbl}`))
     } else if (itemIdx === 1) {
-      lines.push(line(isSel ? '[+ NEW CHAT]' : ' + NEW CHAT'))
+      const newLbl = truncate(`+ NEW ${provUpper} CHAT`, isSel ? 39 : 41)
+      lines.push(line(isSel ? `[${newLbl}]` : ` ${newLbl}`))
     } else {
       const s = sessions.at(itemIdx - 2)!
       const label = truncate(`• ${s.title}`, isSel ? 39 : 41)
@@ -2089,8 +2136,9 @@ function renderGrokSessionsList(
     }
   }
   if (sessions.length === 0) {
-    lines.push(line('  Double-tap + NEW CHAT to ask AI'))
+    lines.push(line(truncate(`  Double-tap + NEW to ask ${providerName}`, FULL_COLS)))
   }
+  while (lines.length < 9) lines.push(line(''))
   lines.push(line('swipe: choose · 2tap: new/open/back', 'meta'))
   return { lines }
 }
@@ -2108,7 +2156,8 @@ function renderGrokChatDetail() {
   const pageIdx = Math.min(cur, pageCount - 1)
   const clock = currentClock()
 
-  const chatTitle = active ? truncate(active.title, 20) : 'NEW AI CHAT'
+  const activeProvName = getActiveAiDisplayName()
+  const chatTitle = active ? truncate(active.title, 20) : `${activeProvName.toUpperCase()} CHAT`
   const pgTag =
     pages && pageCount > 1
       ? ` · P.${String(pageIdx + 1)}/${String(pageCount)}`
@@ -2117,7 +2166,7 @@ function renderGrokChatDetail() {
   const lines = [line(hdr)]
 
   if (busy) {
-    lines.push(line('◐ Asking AI (' + String(getGrokBusySec()) + 's)…'))
+    lines.push(line(`◐ Asking ${activeProvName} (${String(getGrokBusySec())}s)…`))
   } else if (pages && pages.length > 0) {
     const pg = pages[pageIdx] ?? []
     for (const r of pg.slice(0, 8)) {
@@ -2514,14 +2563,24 @@ function renderCalendarView(highlightedIndex: number) {
     lines.push(line(isSel ? `[${txt}]` : ` ${txt}`))
   }
 
+  const connectedCalNames = getConnectedCalendarNames()
   if (events.length === 0 && lines.length < 8) {
-    const emptyMsg =
-      range === 'day'
-        ? '⠀⠀Nothing scheduled for today'
-        : range === 'week'
-          ? '⠀⠀Nothing scheduled in next 7 days'
-          : '⠀⠀Nothing scheduled in next 45 days'
-    lines.push(line(emptyMsg))
+    if (connectedCalNames.length === 0) {
+      lines.push(line('⠀⠀No calendar connected'))
+      if (lines.length < 8) lines.push(line('⠀⠀Connect a feed in phone app'))
+      if (lines.length < 8) lines.push(line('⠀⠀(Voice events save locally)'))
+    } else {
+      const emptyMsg =
+        range === 'day'
+          ? '⠀⠀Nothing scheduled for today'
+          : range === 'week'
+            ? '⠀⠀Nothing scheduled in next 7 days'
+            : '⠀⠀Nothing scheduled in next 45 days'
+      lines.push(line(emptyMsg))
+      if (lines.length < 8) {
+        lines.push(line(truncate(`⠀⠀Source: ${connectedCalNames.join(', ')}`, FULL_COLS)))
+      }
+    }
   }
 
   while (lines.length < 9) lines.push(line(''))
@@ -3191,6 +3250,41 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         return nav
       }
 
+      const wiredSlots = getWiredAiSlots()
+      if (wiredSlots.length > 1 && !getActiveAiSlotId()) {
+        const totalSlots = wiredSlots.length + 1
+        if (action.type === 'HIGHLIGHT_MOVE') {
+          return {
+            ...nav,
+            highlightedIndex: moveWithAccel(
+              nav.highlightedIndex,
+              action.direction,
+              Math.max(0, totalSlots - 1),
+              3
+            ),
+          }
+        }
+        if (action.type === 'SELECT_HIGHLIGHTED') {
+          if (nav.highlightedIndex === 0) {
+            setActiveAiSlotId(null)
+            const ret = returnFromModule('grok')
+            return { ...nav, highlightedIndex: ret.index }
+          }
+          const chosen = wiredSlots[nav.highlightedIndex - 1]
+          if (chosen) {
+            setActiveAiSlotId(chosen.id)
+            return { ...nav, highlightedIndex: 1 }
+          }
+          return nav
+        }
+        if (action.type === 'GO_BACK') {
+          setActiveAiSlotId(null)
+          const ret = returnFromModule('grok')
+          return { ...nav, highlightedIndex: ret.index }
+        }
+        return nav
+      }
+
       const sessions = getGrokSessions()
       const totalItems = sessions.length + 2
       if (action.type === 'HIGHLIGHT_MOVE') {
@@ -3206,6 +3300,11 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       }
       if (action.type === 'SELECT_HIGHLIGHTED') {
         if (nav.highlightedIndex === 0) {
+          if (wiredSlots.length > 1) {
+            setActiveAiSlotId(null)
+            return { ...nav, highlightedIndex: 1 }
+          }
+          setActiveAiSlotId(null)
           const ret = returnFromModule('grok')
           return { ...nav, highlightedIndex: ret.index }
         }
@@ -3225,6 +3324,11 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         return nav
       }
       if (action.type === 'GO_BACK') {
+        if (wiredSlots.length > 1) {
+          setActiveAiSlotId(null)
+          return { ...nav, highlightedIndex: 1 }
+        }
+        setActiveAiSlotId(null)
         const ret = returnFromModule('grok')
         return { ...nav, highlightedIndex: ret.index }
       }

@@ -345,44 +345,141 @@ function DisplayBrightnessCard() {
   )
 }
 
-function UserNotesCard() {
+function ReadmeViewerModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [content, setContent] = useState<string>('')
+  const [loading, setLoading] = useState(false)
+  const [copiedReadme, setCopiedReadme] = useState(false)
+  const [copiedUrl, setCopiedUrl] = useState(false)
+  const githubReadmeUrl = 'https://github.com/mind-of-om3ga/om3ga-hub-g2#readme'
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setLoading(true)
+    void fetch('./README.md')
+      .then((r) => (r.ok ? r.text() : buildAiInstallerPrompt()))
+      .catch(() => buildAiInstallerPrompt())
+      .then((txt) => {
+        if (!cancelled) {
+          setContent(txt)
+          setLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  if (!open) return null
+
+  async function copyText(txt: string, which: 'readme' | 'url') {
+    try {
+      await navigator.clipboard.writeText(txt)
+    } catch {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = txt
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      } catch {}
+    }
+    if (which === 'readme') {
+      setCopiedReadme(true)
+      setTimeout(() => setCopiedReadme(false), 2500)
+    } else {
+      setCopiedUrl(true)
+      setTimeout(() => setCopiedUrl(false), 2500)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[85vh] flex flex-col rounded-xl border border-white/20 bg-neutral-900 text-white shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-white/15">
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold text-white truncate">
+              OM3GA HUB Master README
+            </div>
+            <div className="text-[11px] text-white/70 truncate font-mono">
+              github.com/mind-of-om3ga/om3ga-hub-g2
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 px-3.5 py-2.5 border-b border-white/15 bg-black/30">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void copyText(content || buildAiInstallerPrompt(), 'readme')}
+          >
+            {copiedReadme ? '✓ Copied README!' : 'Copy Full README for AI'}
+          </Button>
+          <a
+            href={githubReadmeUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center rounded-md border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white underline"
+          >
+            Open on GitHub ↗
+          </a>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void copyText(githubReadmeUrl, 'url')}
+          >
+            {copiedUrl ? '✓ URL Copied' : 'Copy Link'}
+          </Button>
+        </div>
+
+        <div className="overflow-y-auto px-3.5 py-3 text-[12px] text-white/90 font-mono whitespace-pre-wrap leading-relaxed">
+          {loading ? 'Loading README…' : content}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function UserNotesCard({ onOpenReadme }: { onOpenReadme: () => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="text-normal-subtitle">User Notes &amp; Quick Guide</div>
+          <div className="text-normal-subtitle">Quick Reference &amp; Status Icons</div>
           <div className="text-[11px] text-text-dim">
-            Status icons, offline capabilities, Tailscale setup, Clear Voice &amp; brightness rules.
+            Glasses status dots, brightness Level 1 rule &amp; link to full Setup README.
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)}>
-          {open ? 'Hide' : 'Read'}
+        <Button variant="secondary" size="sm" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide' : 'Open'}
         </Button>
       </div>
       {open && (
-        <div className="border-t border-white/10 pt-2 space-y-2 text-[11px] text-text-dim leading-relaxed">
+        <div className="border-t border-black/15 pt-2.5 space-y-2 text-xs text-text-dim leading-relaxed">
           <div>
-            <span className="font-medium text-white">Status Circle vs. Cell Signal:</span>{' '}
-            ● = PC connected/listening, ◐ = actively transcribing/uploading, ○ = PC offline (running local phone fallback where supported).
+            <strong className="text-text">Status Icons:</strong> ● = Online &amp; listening, ◐ = transcribing/working, ○ = Offline (Phone AI fallback).
           </div>
           <div>
-            <span className="font-medium text-white">Offline vs. Online Apps:</span>{' '}
-            <span className="text-white/90">100% Offline:</span> Clear Voice, Language Co-Pilot, Voice Wake, Local Notes.{' '}
-            <span className="text-white/90">Cached Offline Read:</span> Calendar, Messages, Call Alerts, Email, Crypto/Portfolio.{' '}
-            <span className="text-white/90">Needs Cell/PC:</span> O3, Grok, Terminals, PC Media, live SMS/email send, new nav routes.
+            <strong className="text-text">Brightness Level 1 (20%):</strong> Reserved for own-voice dimming while Clear Voice &quot;Dim Own Voice&quot; is ON. Use Movie Mode or turn Dim Own Voice OFF to unlock Level 1.
           </div>
           <div>
-            <span className="font-medium text-white">Remote Tailscale Tip:</span>{' '}
-            Your iPhone needs its own active Tailscale tunnel pointing to your PC&apos;s Tailscale IP/MagicDNS. If Tailscale flaps between Wi-Fi and cellular, disable <em>VPN On Demand</em> in the Tailscale iOS app and toggle the tunnel off/on.
+            <strong className="text-text">Display Off Wake:</strong> Keeps &quot;Hey Omega&quot; listening; wake anytime by voice, temple tap, or R1 ring double-tap.
           </div>
-          <div>
-            <span className="font-medium text-white">Clear Voice &amp; Brightness:</span>{' '}
-            Voice commands: &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, pause/resume/stop&quot;, &quot;Hey Omega, dim/brighten the display&quot; (1 level at a time), &quot;Hey Omega, brighten to level 5&quot; (direct level 1–5), &quot;Hey Omega, turn display off&quot;. Dim Own Voice (ON by default) dims your own captions and reserves Level 1 (20%) for dimming—turn Dim Own Voice OFF to unlock Level 1.
-          </div>
-          <div>
-            <span className="font-medium text-white">Display Off Wake &amp; iOS Notes:</span>{' '}
-            Display Off keeps &quot;Hey Omega&quot; listening; wake anytime by voice, temple tap, or R1 ring double-tap. During long sessions keep the phone screen unlocked if iOS throttles background WebView audio, and check <em>Room floor / Last peak</em> under Clear Voice for mic diagnostics.
+          <div className="pt-1">
+            <Button variant="secondary" size="sm" onClick={onOpenReadme}>
+              Open Complete Setup README (iPhone, Android, Mac Relay, Server &amp; Terminals)
+            </Button>
           </div>
         </div>
       )}
@@ -1192,6 +1289,7 @@ function CopilotPhoneScreen() {
 
       {/* Quick Type */}
       <form onSubmit={(e) => void handleQuickSend(e)} className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+        <div className="text-xs font-semibold text-text-dim">Quick Type Translator (Manual)</div>
         <div className="flex gap-2">
           <input
             type="text"
@@ -1255,16 +1353,8 @@ export function HubCustomizerCard() {
     try { window.scrollTo(0, 0) } catch {}
   }
 
-  const wasConvActiveRef = useRef<boolean>(getCopilotConversationState().active)
-  useEffect(() => {
-    return subscribeCopilotConversation(() => {
-      const active = getCopilotConversationState().active
-      if (active && !wasConvActiveRef.current) {
-        openTab('clearvoice')
-      }
-      wasConvActiveRef.current = active
-    })
-  }, [])
+  // Keep user on Language Co-Pilot when starting Conversation Mode (no forced ClearVoice jump)
+  const [showReadmeModal, setShowReadmeModal] = useState(false)
   const [prefs, setPrefs] = useState(getHubPrefs)
   const [, setTick] = useState(0)
   const [newCoin, setNewCoin] = useState('')
@@ -1434,7 +1524,7 @@ export function HubCustomizerCard() {
 
   return (
     <div
-      className="space-y-4 pb-56"
+      className="space-y-4"
       onFocusCapture={(e) => {
         const t = e.target as HTMLElement | null
         if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) {
@@ -1462,7 +1552,23 @@ export function HubCustomizerCard() {
         </div>
       )}
 
+      <ReadmeViewerModal open={showReadmeModal} onClose={() => setShowReadmeModal(false)} />
       <style>{OM3GA_READABLE_CSS}</style>
+
+      {/* Top-of-App Setup README Link Banner */}
+      <button
+        type="button"
+        onClick={() => setShowReadmeModal(true)}
+        className="w-full text-left rounded-xl border border-black/20 bg-black/5 hover:bg-black/10 active:bg-black/15 px-3.5 py-2.5 space-y-0.5 transition-colors"
+      >
+        <div className="text-[14px] font-bold text-text flex items-center justify-between gap-2">
+          <span>Advanced Setup Instructions &amp; Master README</span>
+          <span className="underline shrink-0 text-[13px]">Open ↗</span>
+        </div>
+        <div className="text-[12px] text-text-dim leading-snug">
+          For iPhone, Android, Mac Relay, Server &amp; Terminals setup — tap to open or copy the single README (github.com/mind-of-om3ga/om3ga-hub-g2).
+        </div>
+      </button>
 
       {/* Live Telemetry Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5">
@@ -1492,7 +1598,7 @@ export function HubCustomizerCard() {
               : tab === 'widgets'
                 ? 'Widgets'
                 : tab === 'ai'
-                  ? 'AI Assistant'
+                  ? 'AI Chat'
                   : tab === 'copilot'
                     ? 'Language Co-Pilot'
                     : tab === 'nav'
@@ -1530,8 +1636,8 @@ export function HubCustomizerCard() {
               },
               {
                 id: 'ai' as PhoneTab,
-                title: 'AI Assistant',
-                desc: 'Bring your own API key (Grok, Gemini, OpenAI or Local)',
+                title: 'AI Chat',
+                desc: 'Wire up to 3 AI chats (Grok, Gemini, ChatGPT or Custom)',
               },
               {
                 id: 'copilot' as PhoneTab,
@@ -2186,7 +2292,7 @@ export function HubCustomizerCard() {
             </div>
           </div>
 
-          <UserNotesCard />
+          <UserNotesCard onOpenReadme={() => setShowReadmeModal(true)} />
         </div>
       )}
 
@@ -2457,6 +2563,7 @@ export function HubCustomizerCard() {
           <MarkdownSyncCard />
         </div>
       )}
+      <div aria-hidden="true" style={{ display: "block", height: "300px", minHeight: "300px", width: "100%", flexShrink: 0 }} />
     </div>
   )
 }

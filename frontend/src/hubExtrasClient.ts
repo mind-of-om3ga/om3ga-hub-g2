@@ -392,17 +392,19 @@ async function flushOutbox(baseUrl: string): Promise<void> {
   }
 }
 
-export async function refreshNotes(): Promise<void> {
-  if (!isPcOnline() && getConnMode() !== 'pc') return
+export async function refreshNotes(): Promise<{ ok: boolean; count: number; offline?: boolean }> {
+  if (!isPcOnline() && getConnMode() !== 'pc') {
+    return { ok: false, count: cachedNotes.length, offline: true }
+  }
   const { baseUrl } = getBackendConfig()
-  if (!baseUrl) return
+  if (!baseUrl) return { ok: false, count: cachedNotes.length, offline: true }
   try {
     await flushOutbox(baseUrl)
-    if (loadOutbox().length > 0) return
+    if (loadOutbox().length > 0) return { ok: false, count: cachedNotes.length }
     const res = await fetchWithTimeout(
       `${baseUrl}/api/notes`,
       { headers: authHeaders() },
-      3500
+      4500
     )
     if (res.ok) {
       const data = await res.json()
@@ -413,6 +415,8 @@ export async function refreshNotes(): Promise<void> {
       }
     }
   } catch {}
+
+  return { ok: true, count: cachedNotes.length }
 }
 
 export function startNotesPolling(onUpdate?: () => void): () => void {

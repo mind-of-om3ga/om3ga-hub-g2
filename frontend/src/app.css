@@ -35,7 +35,11 @@
 html, body {
   background: var(--color-bg);
   color: var(--color-text);
-  min-height: 100dvh;
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   font-family: var(--font-display);
   -webkit-font-smoothing: antialiased;
 }

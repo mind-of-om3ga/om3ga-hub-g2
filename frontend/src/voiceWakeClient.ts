@@ -18,7 +18,7 @@ import {
   sendSmsReply,
   type ContactEntry,
 } from './smsClient'
-import { askGrok, setActiveGrokSessionId, refreshGrokSessions, getAiProviderConfig, AI_PROVIDER_DEFAULTS } from './grokClient'
+import { askGrok, setActiveGrokSessionId, refreshGrokSessions, selectAiSlotByVoiceAlias, getWiredAiSlots, getAiSlotDisplayName, AI_PROVIDER_DEFAULTS } from './grokClient'
 import { askO3, setO3Cursor } from './o3Client'
 import { startDriveNavigation, stopDriveNavigation } from './driveNavClient'
 import { refreshCalendarAgenda } from './calendarClient'
@@ -57,7 +57,7 @@ export type VoiceWakeTargetScreen =
 
 
 export const VOICE_COMMANDS_LIST: readonly string[] = [
-  'Say "Hey Omega, ..." for every command (turn on Quick "Omega" Commands to drop "Hey" while active)',
+  'Say "Hey Omega, ..." for every command (turn on Quick "Omega" Commands to say "Omega" or "Omega, ..." without "Hey")',
   '── NAVIGATION & SCREENS ──',
   'Go home / Home screen (clock)',
   'Go to dashboard / Open hub',
@@ -82,7 +82,7 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Open Language Co-Pilot',
   'Translate [to es/ru/zh] <phrase>',
   '── AI & TERMINALS ──',
-  'Open AI Assistant / Ask AI <question>',
+  'Open AI Chat / Ask Grok, Gemini, ChatGPT <question>',
   'Open / Ask Grok, Claude, Gemini, ChatGPT, DeepSeek, Perplexity, or AI Agent',
   'Open Terminals / Open Claude Code',
   'Open O3 / Ask O3 <question>',
@@ -542,8 +542,8 @@ function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
 
 const WAKE_WORD_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
-const DIRECT_VERB_WAKE_RE =
-  /^[\s,.:;"'“”‘’-]*(?:om3ga|omega|oh?\s*mega)[\s,.:;-]+((?:open|go|show|check|switch|pull|ask|ai|assistant|grok|gemini|o3|terminal|terminals|claude|text|message|send|call|dial|navigate|directions|drive|take|translate|play|pause|next|previous|prev|skip|volume|close|hide|stop|cancel|home|run|start|launch|enable|turn|clear|live|captions?|hearing|dim|dimmer|brighten|brighter|brightness|display|screen|set|put|change|wake)\b.*)$/i
+const QUICK_OMEGA_WAKE_RE =
+  /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 const LOOSE_ARMED_STRIP_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo)[\s,.:;]*)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
 
@@ -883,12 +883,18 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
-  // AI Assistant (Grok / Claude / Gemini / ChatGPT / OpenAI / Popular & Custom models)
+  // AI Chat (Grok / Gemini / ChatGPT / Claude / Custom wired slots)
   const aiAskMatch = clean.match(
-    /^(?:ask\s+(?:ai\s+assistant|ai\s+agent|assistant|agent|ai|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot)|grok|grock|groq|brock|grog|xai|gemini|chat\s*gpt|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|mistral|qwen|kimi|ollama)[\s,:-]+(.+)$/i
+    /^(?:ask\s+)?(ai\s+chat|ai\s+assistant|ai\s+agent|assistant|agent|ai|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot)[\s,:-]+(.+)$/i
   )
-  const aiAskPrompt = aiAskMatch?.[1]?.trim() || ''
-  if (aiAskPrompt && !/^(?:app|screen|tab|window)$/i.test(aiAskPrompt)) {
+  const aiAskTarget = aiAskMatch?.[1]?.trim() || ''
+  const aiAskPrompt = aiAskMatch?.[2]?.trim() || ''
+  if (
+    aiAskPrompt &&
+    !/^(?:app|screen|tab|window)$/i.test(aiAskPrompt) &&
+    !(/^(?:ai|agent|assistant)$/i.test(aiAskTarget) && !/^ask\s+/i.test(clean))
+  ) {
+    selectAiSlotByVoiceAlias(aiAskTarget)
     setActiveGrokSessionId(null)
     glassesBridge?.({ screen: 'grok' })
     void askGrok(aiAskPrompt, null)
@@ -1030,7 +1036,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     .trim()
 
   const aiOpenAliases = new Set([
-    'ai', 'ai assistant', 'ai agent', 'agent', 'assistant', 'chatbot', 'chat bot',
+    'ai', 'ai chat', 'ai assistant', 'ai agent', 'agent', 'assistant', 'chatbot', 'chat bot',
     'grok', 'grock', 'groq', 'brock', 'grog', 'opengrok', 'opengrock', 'xai', 'x ai',
     'gemini', 'google gemini', 'google ai',
     'chatgpt', 'chat gpt', 'gpt', 'openai', 'open ai',
@@ -1040,28 +1046,34 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   ])
   const matchesConfiguredAi = (() => {
     if (strippedTarget.length < 3) return false
-    const cfg = getAiProviderConfig()
-    const rawModel = (cfg.model || '').toLowerCase().trim()
-    const provLabel = (AI_PROVIDER_DEFAULTS[cfg.provider]?.label || '').toLowerCase().trim()
     const cands = new Set<string>()
-    if (rawModel) {
-      cands.add(rawModel)
-      const noTag = rawModel.split(':')[0]?.split('/').pop()?.trim() || ''
-      if (noTag.length >= 3) {
-        cands.add(noTag)
-        const spaced = noTag.replace(/[-_]+/g, ' ').trim()
-        if (spaced.length >= 3) cands.add(spaced)
-        const stem = spaced.split(/[\s\d.]+/)[0]?.trim() || ''
-        if (stem.length >= 3) cands.add(stem)
+    for (const slot of getWiredAiSlots()) {
+      const disp = getAiSlotDisplayName(slot).toLowerCase().trim()
+      if (disp.length >= 3) cands.add(disp)
+      if (slot.provider !== 'none') {
+        const provLabel = (AI_PROVIDER_DEFAULTS[slot.provider]?.label || '').toLowerCase().trim()
+        if (provLabel.length >= 3) cands.add(provLabel)
+      }
+      const rawModel = (slot.model || '').toLowerCase().trim()
+      if (rawModel) {
+        cands.add(rawModel)
+        const noTag = rawModel.split(':')[0]?.split('/').pop()?.trim() || ''
+        if (noTag.length >= 3) {
+          cands.add(noTag)
+          const spaced = noTag.replace(/[-_]+/g, ' ').trim()
+          if (spaced.length >= 3) cands.add(spaced)
+          const stem = spaced.split(/[\s\d.]+/)[0]?.trim() || ''
+          if (stem.length >= 3) cands.add(stem)
+        }
       }
     }
-    if (provLabel.length >= 3) cands.add(provLabel)
     return cands.has(strippedTarget)
   })()
 
   if (aiOpenAliases.has(strippedTarget) || matchesConfiguredAi) {
     setActiveGrokSessionId(null)
     void refreshGrokSessions()
+    selectAiSlotByVoiceAlias(strippedTarget)
     glassesBridge?.({ screen: 'grok' })
     return true
   }
@@ -1150,7 +1162,7 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
 
     const wasArmed = Date.now() < armedUntil
     const quick = Boolean(getHubPrefs().voiceWakeEnabled && getHubPrefs().quickOmegaCommands)
-    const strictMatch = rawText.match(WAKE_WORD_RE) || (quick ? rawText.match(DIRECT_VERB_WAKE_RE) : null)
+    const strictMatch = rawText.match(WAKE_WORD_RE) || (quick ? rawText.match(QUICK_OMEGA_WAKE_RE) : null)
     if (strictMatch) {
       setDisplayOff(false)
       const remainder = (strictMatch[1] || '').trim()

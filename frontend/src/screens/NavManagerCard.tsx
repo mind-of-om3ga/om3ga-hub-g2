@@ -486,27 +486,34 @@ export function NavManagerCard() {
             </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-white/10">
+          <div className="pt-1 border-t border-white/10 space-y-2">
             <Button
-              variant={route.simulating ? 'secondary' : 'ghost'}
-              size="sm"
-              onClick={() => toggleNavSimulation()}
+              variant="secondary"
+              size="default"
+              className="w-full min-h-[46px] font-bold border border-red-500/40 bg-red-600/15 text-red-700"
+              onClick={() => stopDriveNavigation()}
             >
-              {route.simulating ? '⏸ Pause' : '▶ Test Sim'}
+              ■ Stop Navigation
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => skipNavStep(1)}>
-              Next &raquo;
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void recalculateActiveRoute()}
-            >
-              ↻ Re-route
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => stopDriveNavigation()}>
-              X End
-            </Button>
+            <div className="grid grid-cols-3 gap-1.5">
+              <Button
+                variant={route.simulating ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => toggleNavSimulation()}
+              >
+                {route.simulating ? '⏸ Pause Sim' : '▶ Test Sim'}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => skipNavStep(1)}>
+                Next &raquo;
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void recalculateActiveRoute()}
+              >
+                ↻ Re-route
+              </Button>
+            </div>
           </div>
 
           <div className="max-h-36 overflow-y-auto space-y-1 pt-1 border-t border-white/10">

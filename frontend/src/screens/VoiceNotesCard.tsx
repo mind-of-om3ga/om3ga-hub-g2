@@ -20,6 +20,8 @@ export function VoiceNotesCard({
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [saving, setSaving] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
 
   useEffect(() => {
     void refreshNotes()
@@ -43,6 +45,26 @@ export function VoiceNotesCard({
   async function handleDelete(id: string) {
     await removeNoteItem(id)
     setNotes(getCachedNotes())
+  }
+
+  async function handleRefresh() {
+    setRefreshing(true)
+    setRefreshMsg(null)
+    try {
+      const res = await refreshNotes()
+      const fresh = getCachedNotes()
+      setNotes(fresh)
+      if (res.ok) {
+        setRefreshMsg(`Updated · ${fresh.length} note${fresh.length === 1 ? '' : 's'}`)
+      } else if (res.offline) {
+        setRefreshMsg(`Offline · showing ${fresh.length} local note${fresh.length === 1 ? '' : 's'}`)
+      } else {
+        setRefreshMsg(`Synced local · ${fresh.length} note${fresh.length === 1 ? '' : 's'}`)
+      }
+    } finally {
+      setRefreshing(false)
+      setTimeout(() => setRefreshMsg(null), 3500)
+    }
   }
 
   return (
@@ -87,12 +109,15 @@ export function VoiceNotesCard({
       </form>
 
       <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="text-normal-subtitle">Saved Notes ({notes.length})</div>
-          <Button variant="ghost" size="sm" onClick={() => void refreshNotes()}>
-            ↻ Refresh
+          <Button variant="secondary" size="sm" disabled={refreshing} onClick={() => void handleRefresh()}>
+            {refreshing ? 'Refreshing…' : '↻ Refresh'}
           </Button>
         </div>
+        {refreshMsg && (
+          <div className="text-xs font-medium text-emerald-700">{refreshMsg}</div>
+        )}
         {notes.length === 0 ? (
           <div className="text-xs text-text-dim">
             No notes yet. Dictate hands-free on your glasses or add one above.

@@ -113,6 +113,28 @@ export function getCustomCalendarSources(): CustomCalendarSourceSummary[] {
   return customSources
 }
 
+export function getConnectedCalendarNames(): string[] {
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const src of customSources) {
+    const lbl = (src.label || '').trim()
+    if (lbl && !seen.has(lbl.toLowerCase())) {
+      seen.add(lbl.toLowerCase())
+      names.push(lbl)
+    }
+  }
+  for (const st of sourceStatuses) {
+    if (st.status !== 'ok') continue
+    const lbl = (st.label || '').trim()
+    if (!lbl || /^(?:local|om3ga|manual)/i.test(lbl)) continue
+    if (!seen.has(lbl.toLowerCase())) {
+      seen.add(lbl.toLowerCase())
+      names.push(lbl)
+    }
+  }
+  return names
+}
+
 export function getActiveCalendarEventId(): string | null {
   return activeEventId
 }
