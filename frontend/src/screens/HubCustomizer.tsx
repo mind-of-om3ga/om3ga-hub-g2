@@ -1386,7 +1386,7 @@ export function HubCustomizerCard() {
   async function downloadAiGuide() {
     let text = buildAiInstallerPrompt()
     try {
-      const res = await fetch('./OM3GA_HUB_AI_GUIDE.txt')
+      const res = await fetch('./README.md')
       if (res.ok) text = await res.text()
     } catch { /* fallback to built-in prompt */ }
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })

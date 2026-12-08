@@ -3,10 +3,12 @@ import { Badge, Button, Input, StatusDot, Divider, Kbd } from 'even-toolkit/web'
 import { storageGet, storageSet, storageRemove } from 'even-toolkit/storage'
 import { store, useAppState } from '../store'
 import { OM3GA_CONFIG } from '../om3gaConfig'
-import { bootstrap, checkHealth, deleteSession } from '../api'
+import { bootstrap, bootstrapCompanion, checkHealth, deleteSession } from '../api'
 
 const LS_URL = 'cc-g2.backendUrl'
 const LS_TOK = 'cc-g2.token'
+const LS_COMP_URL = 'cc-g2.companionUrl'
+const LS_COMP_TOK = 'cc-g2.companionToken'
 
 const DEMO_TERMINAL_LINES = [
   '$ claude "audit G2 glasses nav latency"',
@@ -97,6 +99,11 @@ export function Connect() {
   const [saving, setSaving] = useState(false)
   const [diagnose, setDiagnose] = useState<DiagnoseResult | null>(null)
   const [showSetup, setShowSetup] = useState(false)
+  const [compUrlInput, setCompUrlInput] = useState('')
+  const [compTokInput, setCompTokInput] = useState('')
+  const [savingComp, setSavingComp] = useState(false)
+  const [compDiagnose, setCompDiagnose] = useState<DiagnoseResult | null>(null)
+  const [showCompSetup, setShowCompSetup] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -139,6 +146,69 @@ export function Connect() {
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    void (async () => {
+      const [savedCompUrl, savedCompTok] = await Promise.all([safeGet(LS_COMP_URL), safeGet(LS_COMP_TOK)])
+      if (savedCompUrl) setCompUrlInput(savedCompUrl)
+      if (savedCompTok) setCompTokInput(savedCompTok)
+      if (savedCompUrl && savedCompTok) {
+        store.setCompanionCredentials(savedCompUrl, savedCompTok)
+        await checkAndBootCompanion(savedCompUrl, savedCompTok)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function checkAndBootCompanion(url: string, token: string) {
+    const result = await checkHealth(url, token)
+    if (result.ok) {
+      store.setCompanionConnection('ok')
+      setCompDiagnose(null)
+      setShowCompSetup(false)
+      await bootstrapCompanion()
+    } else {
+      const reason = result.failedUrl
+        ? `${result.reason} (url: ${result.failedUrl})`
+        : (result.reason ?? 'companion bridge health check failed')
+      store.setCompanionConnection('error', reason)
+      setShowCompSetup(true)
+      const diag = await runDiagnose(url)
+      setCompDiagnose(diag)
+    }
+  }
+
+  async function onSaveCompanion() {
+    const url = compUrlInput.trim().replace(/\/+$/, '')
+    const token = compTokInput.trim()
+    if (!url || !token) return
+    setSavingComp(true)
+    try {
+      await Promise.all([safeSet(LS_COMP_URL, url), safeSet(LS_COMP_TOK, token)])
+      store.setCompanionCredentials(url, token)
+      await checkAndBootCompanion(url, token)
+    } finally {
+      setSavingComp(false)
+    }
+  }
+
+  async function onDisconnectCompanion() {
+    await Promise.all([safeRemove(LS_COMP_URL), safeRemove(LS_COMP_TOK)])
+    store.clearCompanionCredentials()
+    setCompUrlInput('')
+    setCompTokInput('')
+    setCompDiagnose(null)
+    setShowCompSetup(false)
+    await bootstrapCompanion()
+  }
+
+  async function onDiagnoseCompanion() {
+    const url = (compUrlInput || state.companionUrl || '').trim()
+    if (!url) return
+    setCompDiagnose(null)
+    const r = await runDiagnose(url)
+    setCompDiagnose(r)
+  }
 
   async function checkAndBoot(url: string, token: string) {
     const result = await checkHealth(url, token)
@@ -196,8 +266,13 @@ export function Connect() {
     state.activeTranscript[state.activeTranscript.length - 1]?.kind !== 'result'
   const gs = glassesState(state.mode, activeBusy)
   const hostLabel = shortHost(state.backendUrl)
+  const compConfigured = Boolean(state.companionUrl && state.companionToken)
+  const compConnected = state.companionConnection === 'ok'
+  const compHostLabel = shortHost(state.companionUrl)
+  const usingPrimaryAsCompanion = !compConfigured && connected && !state.hostedMode
 
   return (
+    <div className="space-y-3">
     <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -261,6 +336,71 @@ export function Connect() {
           )}
         </div>
       )}
+    </div>
+
+    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-normal-subtitle">Personal Companion Bridge</div>
+          <div className="flex items-center gap-2 mt-0.5">
+            <StatusDot connected={compConnected || usingPrimaryAsCompanion} />
+            <span className="text-xs text-text-dim truncate">
+              {compConnected
+                ? `${compHostLabel || 'Connected'} · Slot 2 Active`
+                : compConfigured
+                  ? `Disconnected (${compHostLabel})`
+                  : usingPrimaryAsCompanion
+                    ? `Using primary server (${hostLabel})`
+                    : 'Optional · Mac Relay, Terminals & Email'}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {compConfigured && <Badge>{maskToken(state.companionToken)}</Badge>}
+          <Button variant="secondary" size="sm" onClick={() => setShowCompSetup(!showCompSetup)}>
+            {showCompSetup ? 'Hide Bridge' : 'Bridge Setup'}
+          </Button>
+        </div>
+      </div>
+
+      {state.companionError && (
+        <div className="rounded bg-negative/10 px-3 py-2">
+          <div className="text-normal-detail text-negative break-words">{state.companionError}</div>
+        </div>
+      )}
+
+      {showCompSetup && (
+        <div className="space-y-2 rounded bg-surface p-3">
+          <div className="text-xs text-text-dim leading-snug">
+            Keep Server Connection above on <strong>https://api.om3ga.ai</strong> for Cloud apps. Optionally add your own Mac/PC HTTPS bridge here (via Tailscale Serve or Cloudflare Tunnel) for Mac SMS/Calls, Terminals, Email, and Desktop Media.
+          </div>
+          <div className="space-y-1">
+            <label className="text-normal-detail text-text-dim">Companion Bridge URL (HTTPS)</label>
+            <Input type="url" placeholder="https://your-computer.tailnet.ts.net" value={compUrlInput} onChange={(e) => setCompUrlInput(e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-normal-detail text-text-dim">Companion Bearer token</label>
+            <Input type="password" placeholder="Bearer token from ~/.cc-g2/config.json" value={compTokInput} onChange={(e) => setCompTokInput(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onSaveCompanion} disabled={savingComp || !compUrlInput || !compTokInput}>
+              {compConfigured ? 'Reconnect Bridge' : 'Connect Bridge'}
+            </Button>
+            <Button variant="secondary" onClick={() => void onDiagnoseCompanion()} disabled={!compUrlInput && !state.companionUrl}>Diagnose</Button>
+            {compConfigured && <Button variant="secondary" onClick={() => void onDisconnectCompanion()}>Disconnect</Button>}
+          </div>
+          {compDiagnose && (
+            <div className="text-normal-detail space-y-1">
+              <div className="text-text-dim break-words">GET {compDiagnose.url}</div>
+              {compDiagnose.ok
+                ? <div className="text-positive">OK {compDiagnose.status} · {compDiagnose.timeMs}ms</div>
+                : <div className="text-negative break-words">FAIL {compDiagnose.error ?? `HTTP ${compDiagnose.status}`} · {compDiagnose.timeMs}ms</div>}
+              {compDiagnose.bodySnippet && <div className="text-text-dim break-words font-mono text-xs">{compDiagnose.bodySnippet}</div>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
     </div>
   )
 }
@@ -331,7 +471,10 @@ export function TerminalSessionsPanel() {
     setDeleteConfirm(null)
   }
 
-  if (state.hostedMode) {
+  const companionActive = Boolean(
+    state.companionUrl && state.companionToken && state.companionConnection === 'ok'
+  )
+  if (state.hostedMode && !companionActive) {
     return <TerminalBetaPreview />
   }
 

@@ -12,8 +12,9 @@ interface Props {
 }
 
 export function HostedModuleNotice({ moduleId, onOpenSettings }: Props) {
-  const { hostedMode } = useAppState()
-  if (!hostedMode || !isHostedUnlinkedModule(moduleId)) return null
+  const { hostedMode, companionUrl, companionToken, companionConnection } = useAppState()
+  const companionReady = Boolean(companionUrl && companionToken && companionConnection === 'ok')
+  if (!hostedMode || companionReady || !isHostedUnlinkedModule(moduleId)) return null
 
   const info = HOSTED_MODULE_INFO[moduleId]
   const g = getHostedGuidance()

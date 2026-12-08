@@ -105,17 +105,17 @@ export function closeActiveEmailAccount(): void {
 }
 
 function creds(): { baseUrl: string; token: string } {
-  const { backendUrl, token } = store.getState()
+  const c = store.getCompanionCreds()
   return {
-    baseUrl: (backendUrl || '').replace(/\/+$/, ''),
-    token: token || '',
+    baseUrl: c?.url || '',
+    token: c?.token || '',
   }
 }
 
 export async function loadEmailAccounts(): Promise<void> {
   statusBanner = null
   if (shouldUsePhoneAi()) {
-    statusBanner = 'Email runs over Tailscale on Bizon (:8787).'
+    statusBanner = 'Connect Personal Companion Bridge in Settings for Email.'
     emit()
     return
   }
@@ -136,7 +136,7 @@ export async function loadEmailAccounts(): Promise<void> {
       statusBanner = 'Failed loading email accounts'
     }
   } catch {
-    statusBanner = 'Cannot reach Bizon (:8787)'
+    statusBanner = 'Cannot reach Personal Companion Bridge'
   } finally {
     emailBusy = false
     emit()

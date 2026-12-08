@@ -2741,7 +2741,7 @@ function renderMainScreenInner(snapshot: AppSnapshot, nav: { highlightedIndex: n
     if (currentView === 'category') {
       return renderCategoryView(nav.highlightedIndex, snapshot.sessions.length)
     }
-    if (store.getState().hostedMode && isHostedUnlinkedModule(currentView)) {
+    if (store.getState().hostedMode && !store.hasCompanionBridge() && isHostedUnlinkedModule(currentView)) {
       return renderHostedUnlinkedView(currentView)
     }
     if (currentView === 'o3') {
@@ -3108,7 +3108,7 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         return { ...nav }
       }
     }
-    if (store.getState().hostedMode && isHostedUnlinkedModule(currentView)) {
+    if (store.getState().hostedMode && !store.hasCompanionBridge() && isHostedUnlinkedModule(currentView)) {
       if (action.type === 'GO_BACK') {
         const ret = returnFromModule(currentView)
         return { ...nav, highlightedIndex: ret.index }

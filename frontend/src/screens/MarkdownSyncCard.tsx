@@ -91,10 +91,10 @@ export function MarkdownSyncCard() {
         <div>
           <div className="text-normal-subtitle">Markdown Folder Sync</div>
           <div className="text-[11px] text-text-dim">
-            Auto-exports Voice Notes &amp; saved Grok chats as clean .md files on your computer (:8787)
+            Auto-exports Voice Notes &amp; saved Grok chats as clean .md files on your Personal Companion Bridge
           </div>
         </div>
-        <Badge>{st ? (st.enabled ? 'AUTO-SYNC ON' : 'PAUSED') : 'BRIDGE (:8787)'}</Badge>
+        <Badge>{st ? (st.enabled ? 'AUTO-SYNC ON' : 'PAUSED') : 'COMPANION BRIDGE'}</Badge>
       </div>
 
       {st ? (
@@ -143,7 +143,7 @@ export function MarkdownSyncCard() {
         </>
       ) : (
         <div className="text-xs text-text-dim">
-          Connect your companion bridge (:8787) to automatically mirror Notes and Grok sessions to local Markdown files.
+          Connect your Personal Companion Bridge (Slot 2) to automatically mirror Notes and Grok sessions to local Markdown files.
         </div>
       )}
     </div>

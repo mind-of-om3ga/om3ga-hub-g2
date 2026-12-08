@@ -117,10 +117,10 @@ export function dismissLiveCallAlert(): void {
 }
 
 function getBackendConfig(): { baseUrl: string; token: string } {
-  const { backendUrl, token } = store.getState()
+  const c = store.getCompanionCreds()
   return {
-    baseUrl: (backendUrl || '').replace(/\/+$/, ''),
-    token: token || '',
+    baseUrl: c?.url || '',
+    token: c?.token || '',
   }
 }
 

@@ -35,6 +35,17 @@ async function authFetch(path: string, init: RequestInit = {}): Promise<Response
   return fetch(url + path, { ...init, headers })
 }
 
+async function companionFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const creds = store.getCompanionCreds()
+  if (!creds) throw new NotConfiguredError()
+  const headers = new Headers(init.headers ?? {})
+  headers.set('Authorization', `Bearer ${creds.token}`)
+  if (init.body && !headers.has('Content-Type') && typeof init.body === 'string') {
+    headers.set('Content-Type', 'application/json')
+  }
+  return fetch(creds.url + path, { ...init, headers })
+}
+
 export interface HealthResult {
   ok: boolean
   reason?: string
@@ -96,13 +107,13 @@ export interface Settings {
 }
 
 export async function getSettings(): Promise<Settings> {
-  const res = await authFetch('/api/settings')
+  const res = await companionFetch('/api/settings')
   if (!res.ok) throw new Error(`getSettings: ${res.status}`)
   return res.json()
 }
 
 export async function saveSettings(update: Partial<Settings>): Promise<Settings> {
-  const res = await authFetch('/api/settings', {
+  const res = await companionFetch('/api/settings', {
     method: 'POST',
     body: JSON.stringify(update),
   })
@@ -111,14 +122,14 @@ export async function saveSettings(update: Partial<Settings>): Promise<Settings>
 }
 
 export async function listSessions(): Promise<SessionSummary[]> {
-  const res = await authFetch('/api/sessions')
+  const res = await companionFetch('/api/sessions')
   if (!res.ok) throw new Error(`listSessions: ${res.status}`)
   const body = await res.json() as { sessions: SessionSummary[] }
   return body.sessions
 }
 
 export async function getSession(id: string): Promise<Session> {
-  const res = await authFetch(`/api/sessions/${encodeURIComponent(id)}`)
+  const res = await companionFetch(`/api/sessions/${encodeURIComponent(id)}`)
   if (!res.ok) throw new Error(`getSession: ${res.status}`)
   const body = await res.json() as { session: Session }
   return body.session
@@ -128,7 +139,7 @@ export async function createSession(
   projectName: string,
   firstPrompt: string,
 ): Promise<SessionSummary> {
-  const res = await authFetch('/api/sessions', {
+  const res = await companionFetch('/api/sessions', {
     method: 'POST',
     body: JSON.stringify({ projectName, firstPrompt }),
   })
@@ -141,7 +152,7 @@ export async function createSession(
 }
 
 export async function sendTurn(sessionId: string, text: string): Promise<void> {
-  const res = await authFetch(`/api/sessions/${encodeURIComponent(sessionId)}/turn`, {
+  const res = await companionFetch(`/api/sessions/${encodeURIComponent(sessionId)}/turn`, {
     method: 'POST',
     body: JSON.stringify({ text }),
   })
@@ -149,7 +160,7 @@ export async function sendTurn(sessionId: string, text: string): Promise<void> {
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  const res = await authFetch(`/api/sessions/${encodeURIComponent(id)}`, {
+  const res = await companionFetch(`/api/sessions/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
   if (!res.ok) throw new Error(`deleteSession: ${res.status}`)
@@ -437,22 +448,39 @@ export type SseHandler = (ev: SseEvent) => void
 export class SseClient {
   private es: EventSource | null = null
   private closed = false
+  private openedKey = ''
+  private unsubStore: (() => void) | null = null
   constructor(
     private channelSessionId: string, // '*' for global or a real session id
     private onEvent: SseHandler,
   ) {
     this.open()
+    this.unsubStore = store.subscribe(() => {
+      if (this.closed) return
+      const c = store.getCompanionCreds()
+      const nextKey = c ? `${c.url}|${c.token}` : ''
+      if (nextKey !== this.openedKey) {
+        this.es?.close()
+        this.es = null
+        this.open()
+      }
+    })
   }
 
   private open(): void {
     if (this.closed) return
+    const creds = store.getCompanionCreds()
+    if (!creds) {
+      this.openedKey = ''
+      return
+    }
+    this.openedKey = `${creds.url}|${creds.token}`
     try {
-      const { url, token } = getCreds()
       const qs = new URLSearchParams({
         sessionId: this.channelSessionId,
-        token,
+        token: creds.token,
       })
-      const es = new EventSource(`${url}/api/events?${qs.toString()}`)
+      const es = new EventSource(`${creds.url}/api/events?${qs.toString()}`)
       this.es = es
       es.onmessage = (msg) => {
         try {
@@ -463,30 +491,53 @@ export class SseClient {
         }
       }
       es.onerror = () => {
-        // Let the browser auto-reconnect via the `retry:` hint from the server.
-        // If the connection is permanently gone, we'll retry on a delay.
         if (this.closed) return
         console.warn('[sse] connection lost, will retry')
       }
     } catch (err) {
-      console.warn('[sse] cannot open (not configured):', err)
+      console.warn('[sse] cannot open:', err)
     }
   }
 
   close(): void {
     this.closed = true
+    this.unsubStore?.()
+    this.unsubStore = null
     this.es?.close()
     this.es = null
   }
 }
 
+export async function bootstrapCompanion(): Promise<void> {
+  const creds = store.getCompanionCreds()
+  if (!creds) {
+    store.setSessions([])
+    return
+  }
+  try {
+    const cfgRes = await companionFetch('/api/config')
+    if (cfgRes.ok) {
+      const cfg = (await cfgRes.json()) as BackendConfig
+      store.setBackendConfig(cfg)
+    }
+    const sessions = await listSessions()
+    store.setSessions(sessions)
+  } catch (err) {
+    console.warn('[bootstrapCompanion] failed:', err)
+  }
+}
+
 export async function bootstrap(): Promise<void> {
-  const { backendUrl, token, hostedMode } = store.getState()
+  const { backendUrl, token, hostedMode, companionUrl, companionToken } = store.getState()
   if (!backendUrl || !token) return
   try {
     const cfg = await getConfig()
-    store.setBackendConfig(cfg)
-    if (hostedMode) {
+    if (!(companionUrl && companionToken)) {
+      store.setBackendConfig(cfg)
+    }
+    if (companionUrl && companionToken) {
+      await bootstrapCompanion()
+    } else if (hostedMode) {
       store.setSessions([])
     } else {
       try {

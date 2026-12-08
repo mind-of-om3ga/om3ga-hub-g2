@@ -90,8 +90,8 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     id: 'terminals',
     title: 'Terminals',
     desc: 'Monitor & voice-command Claude Code / shell sessions',
-    requirementBadge: 'NEEDS BRIDGE (:8787)',
-    requirementDetail: 'Requires companion server on the Linux/Mac/Windows machine running terminals.',
+    requirementBadge: 'OPTIONAL COMPANION BRIDGE',
+    requirementDetail: 'Connect your optional Personal Companion Bridge (Slot 2) on the Mac, Linux, or Windows computer running terminals.',
     voiceAliases: ['terminal', 'terminals', 'ai terminal', 'ai terminals', 'claude', 'claude code', 'shell', 'console'],
   },
   {
@@ -114,16 +114,16 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     id: 'email',
     title: 'Multi-Account Email',
     desc: 'Quiet on-demand inbox reader + voice reply w/ disclaimer',
-    requirementBadge: 'NEEDS BRIDGE + APP PASSWORD',
-    requirementDetail: 'Requires companion bridge (:8787) + 16-char Google/IMAP App Passwords.',
+    requirementBadge: 'COMPANION BRIDGE + APP PASSWORD',
+    requirementDetail: 'Requires optional Personal Companion Bridge (Slot 2) + 16-char Google/IMAP App Passwords.',
     voiceAliases: ['email', 'emails', 'inbox', 'mail'],
   },
   {
     id: 'calendar',
     title: 'Calendar',
     desc: 'Upcoming daily events glance, voice event creation & 1-Tap Navigation handoff',
-    requirementBadge: 'PHONE OR BRIDGE (.ICS)',
-    requirementDetail: 'Local & voice events work offline; connect companion (:8787) for Google/iCloud .ics sync.',
+    requirementBadge: 'CLOUD OR PHONE (.ICS)',
+    requirementDetail: 'Local & voice events work offline; syncs Google/iCloud .ics feeds through your connected server.',
     voiceAliases: ['calendar', 'schedule', 'agenda', 'events'],
   },
   {
@@ -146,16 +146,16 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     id: 'notes',
     title: 'Voice Notes',
     desc: 'Hands-free voice capture, subject creation & note append',
-    requirementBadge: 'BRIDGE OR PHONE',
-    requirementDetail: 'Syncs to companion bridge (:8787) for persistent cross-device storage.',
+    requirementBadge: 'CLOUD OR PHONE',
+    requirementDetail: 'Saves on your phone and syncs to your connected server for cross-device storage.',
     voiceAliases: ['notes', 'note', 'voice notes', 'voice note'],
   },
   {
     id: 'spanish',
     title: 'Language Co-Pilot',
     desc: 'Hands-free bidirectional voice translator (Spanish, Russian & Mandarin)',
-    requirementBadge: 'NEEDS GEMINI KEY OR PHONE AI',
-    requirementDetail: 'Uses Gemini API key on bridge (:8787) with automatic local Phone AI fallback.',
+    requirementBadge: 'CLOUD SERVER OR PHONE AI',
+    requirementDetail: 'Uses your connected OM3GA server with automatic offline Phone AI fallback.',
     voiceAliases: ['translator', 'language', 'language copilot', 'language co-pilot', 'copilot', 'co-pilot', 'spanish', 'russian', 'mandarin', 'chinese'],
   },
   {
@@ -754,21 +754,14 @@ export function startHubAuxEngines(): () => void {
 }
 
 export function buildAiInstallerPrompt(): string {
-  return `You are my personal, step-by-step setup assistant for OM3GA Hub on Even Realities G2 smart glasses (GitHub: https://github.com/mind-of-om3ga/om3ga-hub-g2 | Full AI Guide: https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/OM3GA_HUB_AI_GUIDE.txt | Support: https://om3ga.ai).
+  return `You are my plain-English, step-by-step setup helper for OM3GA HUB on Even Realities G2 smart glasses.
+Read the ONE official README here first:
+https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/README.md
 
-CRITICAL RULES FOR YOU (THE AI):
-1. Assume I am NOT a professional coder. Explain every step simply, give me ONE command or action at a time, and wait for me to say "done" or paste any error before moving on.
-2. NEVER gloss over hardware or API requirements. Enforce these exact platform truths up front:
-   - Crypto Price Tracker (BTC, ETH, BNB, XRP, SOL + custom coins), Weather, Hub Customizer, and Gesture Remapping require ZERO server and ZERO API keys, and can be customized directly inside the Even Realities Phone App -> OM3GA Hub.
-   - GROK (live Web + X search & saved chats) requires my own xAI API key (https://console.x.ai) + the OM3GA companion bridge (:8787) running on Linux, macOS, or Windows.
-   - SPANISH CO-PILOT requires a Google Gemini API key (https://aistudio.google.com/apikey) on the bridge, OR uses local Phone AI fallback when offline.
-   - MULTI-ACCOUNT EMAIL requires the companion bridge (:8787 on Linux/Mac/Windows) + a 16-character App Password (2-Step Verification enabled) for Gmail / Google Workspace / IMAP.
-   - TERMINALS & LOCAL AI (O3 / Ollama) require the companion bridge (:8787) running on the computer hosting those sessions.
-   - iPHONE MESSAGES (SMS/iMessage) & CALL ALERTS strictly require an always-on Apple Mac signed into my iCloud account (macOS chat.db + Continuity). If I use an iPhone without a Mac, tell me right away to toggle Messages & Call Alerts OFF in the Even App -> OM3GA Hub -> Hub tab so my glasses menu stays clean.
-   - R1 Ring is strongly recommended for fast scrolling and 1-tap shortcuts; if I only use G2 Temple Touchpads, tell me to set Input Profile to "Temple Touch (Anti-Misfire)" in the phone app.
-
-START NOW BY ASKING ME ONLY THESE 3 QUESTIONS:
-1. Are you pairing your G2 glasses to an iPhone or an Android phone?
-2. Do you want to run Offline/Phone-Only mode, or connect an Online companion bridge (Mac, Windows, or Linux) over Tailscale for Email / Grok / Terminals / Mac SMS?
-3. Which OM3GA Hub modules do you want turned on?`
+STRICT RULES FOR YOU (THE AI):
+1. Assume I am NOT technical. Use simple, plain English with zero jargon.
+2. Give me ONE step or ONE command at a time, then STOP and wait for me to say "done" or paste an error.
+3. NEVER ask me to paste secret API keys, passwords, or bearer tokens into this chat.
+4. Keep Slot 1 (Server Connection) on https://api.om3ga.ai for Hosted Cloud apps. Only use Slot 2 (Personal Companion Bridge) if I want to connect my own Mac/PC for Mac SMS/Calls, Terminals, Email, or Desktop Media.
+5. If I have not told you what I need yet, immediately show me a short numbered menu of what you can help me set up (1. Cloud Server Quick Start, 2. AI Assistant Key, 3. Voice Wake & Clear Voice, 4. Optional Personal Companion Bridge / Mac Relay / Terminals, 5. Full Self-Hosting, 6. Troubleshooting) and ask me to reply with a number.`
 }

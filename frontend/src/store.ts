@@ -14,6 +14,10 @@ export interface AppState {
   connection: ConnectionStatus
   connectionError: string | null
   hostedMode: boolean
+  companionUrl: string | null
+  companionToken: string | null
+  companionConnection: ConnectionStatus
+  companionError: string | null
 
   projects: string[]
   defaultProjectName: string | null
@@ -52,6 +56,10 @@ const initialState: AppState = {
   connection: 'unknown',
   connectionError: null,
   hostedMode: false,
+  companionUrl: null,
+  companionToken: null,
+  companionConnection: 'unknown',
+  companionError: null,
 
   projects: [],
   defaultProjectName: null,
@@ -182,6 +190,40 @@ export const store = {
   },
   setHostedMode(hostedMode: boolean): void {
     set({ hostedMode })
+  },
+  setCompanionCredentials(companionUrl: string, companionToken: string): void {
+    set({
+      companionUrl: companionUrl.replace(/\/+$/, ''),
+      companionToken,
+      companionConnection: 'unknown',
+      companionError: null,
+    })
+  },
+  clearCompanionCredentials(): void {
+    set({
+      companionUrl: null,
+      companionToken: null,
+      companionConnection: 'unknown',
+      companionError: null,
+    })
+  },
+  setCompanionConnection(status: ConnectionStatus, err?: string | null): void {
+    set({ companionConnection: status, companionError: err ?? null })
+  },
+  hasCompanionBridge(): boolean {
+    if (state.companionUrl && state.companionToken && state.companionConnection === 'ok') {
+      return true
+    }
+    return Boolean(!state.hostedMode && state.backendUrl && state.token && state.connection === 'ok')
+  },
+  getCompanionCreds(): { url: string; token: string } | null {
+    if (state.companionUrl && state.companionToken) {
+      return { url: state.companionUrl.replace(/\/+$/, ''), token: state.companionToken }
+    }
+    if (!state.hostedMode && state.backendUrl && state.token) {
+      return { url: state.backendUrl.replace(/\/+$/, ''), token: state.token }
+    }
+    return null
   },
   setConnection(status: ConnectionStatus, err?: string | null): void {
     set({ connection: status, connectionError: err ?? null })

@@ -584,9 +584,9 @@ export async function translateSpanishOffline(
       lang,
       mode,
       heard: text,
-      english: `${label} requires Online bridge (:8787) — local Phone AI currently caches Spanish only.`,
+      english: `${label} requires Online server — local Phone AI currently caches Spanish only.`,
       replies: [],
-      spanishPhrase: `Connect :8787 bridge for live ${label}`,
+      spanishPhrase: `Connect Online server for live ${label}`,
       pronunciation: '',
       ts: Date.now(),
     }

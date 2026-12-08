@@ -12,10 +12,10 @@ export interface MarkdownSyncStatus {
 export type MaybeMarkdownSyncStatus = MarkdownSyncStatus | null
 
 function cfg(): { baseUrl: string; headers: Record<string, string> } {
-  const { backendUrl, token } = store.getState()
-  const baseUrl = (backendUrl || '').replace(/\/+$/, '')
+  const c = store.getCompanionCreds()
+  const baseUrl = c?.url || ''
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers['Authorization'] = `Bearer ${token}`
+  if (c?.token) headers['Authorization'] = `Bearer ${c.token}`
   return { baseUrl, headers }
 }
 

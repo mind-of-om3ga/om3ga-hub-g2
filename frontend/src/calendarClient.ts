@@ -394,7 +394,7 @@ export async function addCalendarFeedSource(payload: {
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = backendConfig()
   if (!cfg) {
-    return { ok: false, error: 'Connect companion server (:8787) to sync external .ics / Google feeds.' }
+    return { ok: false, error: 'Connect your OM3GA server in Settings to sync external .ics / Google feeds.' }
   }
   try {
     calBusy = true
