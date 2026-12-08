@@ -655,11 +655,11 @@ function ClearVoiceFullScreen() {
   ]
   return (
     <div className="space-y-4">
-      {/* Primary Start / Stop */}
+      {/* Primary Start / Stop (Clear Voice only — independent of Movie Mode) */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[18px] font-bold">
-            {cv.active ? (cv.movieMode ? '● Movie Mode Live (CC)' : '● Captions Live') : 'Captions Stopped'}
+            {cv.active && !cv.movieMode ? '● Clear Voice Live' : 'Clear Voice Stopped'}
           </div>
           <Badge>{cv.engine === 'local' ? 'Offline Phone' : 'Online'}</Badge>
         </div>
@@ -676,7 +676,9 @@ function ClearVoiceFullScreen() {
       {/* Movie Mode (Dark-Theater Closed Captioning at Level 1) */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[17px] font-bold">Movie Mode (Closed Captions)</div>
+          <div className="text-[17px] font-bold">
+            {cv.active && cv.movieMode ? '● Movie Mode Live (CC)' : 'Movie Mode (Closed Captions)'}
+          </div>
           <Badge>{cv.active && cv.movieMode ? '● LIVE · L1' : 'Level 1 Ready'}</Badge>
         </div>
         <div className="text-[14px] text-text-dim leading-snug">
@@ -1355,13 +1357,22 @@ export function HubCustomizerCard() {
 
   // Keep user on Language Co-Pilot when starting Conversation Mode (no forced ClearVoice jump)
   const [showReadmeModal, setShowReadmeModal] = useState(false)
+  function openMasterReadmeSection() {
+    setTab('advanced')
+    setTimeout(() => {
+      try {
+        document
+          .getElementById('om3ga-master-readme')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      } catch {}
+    }, 90)
+  }
   const [prefs, setPrefs] = useState(getHubPrefs)
   const [, setTick] = useState(0)
   const [newCoin, setNewCoin] = useState('')
   const [copiedAi, setCopiedAi] = useState(false)
   const [copiedGuideLink, setCopiedGuideLink] = useState(false)
   const lastCopilotTsRef = useRef<number>(getLatestSpanishResult()?.ts ?? 0)
-  const [showPromptBox, setShowPromptBox] = useState(false)
   const [langOffNotice, setLangOffNotice] = useState(false)
 
   useEffect(() => {
@@ -1449,41 +1460,64 @@ export function HubCustomizerCard() {
     setNewCoin('')
   }
 
-  async function copyAiPrompt() {
-    const txt = buildAiInstallerPrompt()
+  const GITHUB_REPO_URL = 'https://github.com/mind-of-om3ga/om3ga-hub-g2'
+  const MASTER_README_URL = 'https://github.com/mind-of-om3ga/om3ga-hub-g2#readme'
+
+  async function fetchMasterReadmeText(): Promise<string> {
+    try {
+      const res = await fetch('./README.md')
+      if (res.ok) return await res.text()
+    } catch {}
+    return buildAiInstallerPrompt()
+  }
+
+  async function copyToClipboardSafe(txt: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(txt)
-      setCopiedAi(true)
-      setTimeout(() => setCopiedAi(false), 3000)
+      return true
     } catch {
-      setShowPromptBox(true)
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = txt
+        document.body.appendChild(ta)
+        ta.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(ta)
+        return ok
+      } catch {
+        return false
+      }
     }
   }
 
-  const AI_GUIDE_URL = 'https://raw.githubusercontent.com/mind-of-om3ga/om3ga-hub-g2/main/OM3GA_HUB_AI_GUIDE.txt'
-  const GITHUB_REPO_URL = 'https://github.com/mind-of-om3ga/om3ga-hub-g2'
+  async function copyAiPrompt() {
+    const txt = await fetchMasterReadmeText()
+    const ok = await copyToClipboardSafe(txt)
+    if (ok) {
+      setCopiedAi(true)
+      setTimeout(() => setCopiedAi(false), 3000)
+    } else {
+      setShowReadmeModal(true)
+    }
+  }
 
   async function copyGuideLink() {
-    try {
-      await navigator.clipboard.writeText(AI_GUIDE_URL)
+    const ok = await copyToClipboardSafe(MASTER_README_URL)
+    if (ok) {
       setCopiedGuideLink(true)
       setTimeout(() => setCopiedGuideLink(false), 3000)
-    } catch {
-      setShowPromptBox(true)
+    } else {
+      setShowReadmeModal(true)
     }
   }
 
   async function downloadAiGuide() {
-    let text = buildAiInstallerPrompt()
-    try {
-      const res = await fetch('./README.md')
-      if (res.ok) text = await res.text()
-    } catch { /* fallback to built-in prompt */ }
+    const text = await fetchMasterReadmeText()
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'OM3GA_HUB_AI_GUIDE.txt'
+    a.download = 'OM3GA_HUB_README.txt'
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -1555,18 +1589,18 @@ export function HubCustomizerCard() {
       <ReadmeViewerModal open={showReadmeModal} onClose={() => setShowReadmeModal(false)} />
       <style>{OM3GA_READABLE_CSS}</style>
 
-      {/* Top-of-App Setup README Link Banner */}
+      {/* Top-of-App Master Setup README Banner (jumps directly to unified README section) */}
       <button
         type="button"
-        onClick={() => setShowReadmeModal(true)}
+        onClick={() => openMasterReadmeSection()}
         className="w-full text-left rounded-xl border border-black/20 bg-black/5 hover:bg-black/10 active:bg-black/15 px-3.5 py-2.5 space-y-0.5 transition-colors"
       >
         <div className="text-[14px] font-bold text-text flex items-center justify-between gap-2">
-          <span>Advanced Setup Instructions &amp; Master README</span>
-          <span className="underline shrink-0 text-[13px]">Open ↗</span>
+          <span>Master Setup README &amp; AI Guide</span>
+          <span className="underline shrink-0 text-[13px]">Open ↓</span>
         </div>
         <div className="text-[12px] text-text-dim leading-snug">
-          For iPhone, Android, Mac Relay, Server &amp; Terminals setup — tap to open or copy the single README (github.com/mind-of-om3ga/om3ga-hub-g2).
+          One complete guide for iPhone, Android, AI Chat, Crypto, Calendar, Nav, Mac Relay, Server &amp; Terminals — tap to copy, download, or read.
         </div>
       </button>
 
@@ -2292,7 +2326,7 @@ export function HubCustomizerCard() {
             </div>
           </div>
 
-          <UserNotesCard onOpenReadme={() => setShowReadmeModal(true)} />
+          <UserNotesCard onOpenReadme={() => openMasterReadmeSection()} />
         </div>
       )}
 
@@ -2441,40 +2475,32 @@ export function HubCustomizerCard() {
             )}
           </div>
 
-          {/* AI Setup Guide & Support */}
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+          {/* Unified Master Setup README & AI Guide (single source of truth) */}
+          <div id="om3ga-master-readme" className="rounded border border-white/15 bg-black/20 p-3 space-y-3 scroll-mt-16">
             <div className="space-y-0.5">
-              <div className="text-normal-subtitle">AI Setup Assistant &amp; Support</div>
-              <div className="text-xs text-text-dim">Non-coder friendly — guided 1-on-1 setup</div>
+              <div className="text-normal-subtitle">Master Setup README &amp; AI Guide</div>
+              <div className="text-xs text-text-dim">One complete file — hand it to any AI for 1-on-1 setup help</div>
             </div>
             <p className="text-xs text-text-dim leading-relaxed">
-              Setting up API keys, Google App Passwords, Tailscale, or the Mac SMS relay? Tap below to copy our structured installer prompt, then paste it into Claude, ChatGPT, Grok, or Gemini for a step-by-step 1-on-1 setup walkthrough.
+              Every feature in OM3GA HUB — iPhone, Android, AI Chat, Clear Voice, Language Co-Pilot, Drive Nav, Crypto, Calendar, Email, Mac Relay, Server Bridge, and Terminals — is documented in this single README. Copy it, download it, or copy the link, paste it into <strong>ChatGPT, Gemini, Claude, or Grok</strong>, and tell your AI what you want help with (for example: <em>&quot;I know there&apos;s a lot in here, just walk me through Calendar and Mac Relay&quot;</em>). Your AI will skip everything else and guide you one step at a time.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => void copyAiPrompt()}>
-                {copiedAi ? '✓ Copied AI Setup Prompt!' : 'Copy AI Setup Assistant Prompt'}
+                {copiedAi ? '✓ Copied Full README!' : 'Copy Full README for AI'}
               </Button>
               <Button variant="secondary" size="sm" onClick={() => void copyGuideLink()}>
-                {copiedGuideLink ? '✓ Copied Guide URL!' : 'Copy Guide URL'}
+                {copiedGuideLink ? '✓ Copied README Link!' : 'Copy README Link'}
               </Button>
               <Button variant="secondary" size="sm" onClick={() => void downloadAiGuide()}>
-                Download .txt
+                Download README (.txt)
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setShowPromptBox((v) => !v)}>
-                {showPromptBox ? 'Hide Prompt' : 'View Prompt'}
+              <Button variant="secondary" size="sm" onClick={() => setShowReadmeModal(true)}>
+                Read README Here
               </Button>
             </div>
-            {showPromptBox && (
-              <textarea
-                readOnly
-                rows={8}
-                className="w-full rounded border border-black/20 bg-input-bg text-text p-2 text-[11px] font-mono"
-                value={buildAiInstallerPrompt()}
-              />
-            )}
-            <div className="text-xs text-text-dim pt-1 space-y-1">
+            <div className="text-xs text-text-dim pt-1 space-y-1 border-t border-black/10">
               <div>
-                GitHub &amp; AI Guide:{' '}
+                GitHub &amp; Master README:{' '}
                 <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="underline font-mono">
                   github.com/mind-of-om3ga/om3ga-hub-g2
                 </a>
