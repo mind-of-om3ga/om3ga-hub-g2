@@ -2,9 +2,13 @@ import { requestMicConsent } from './micConsent'
 import { transcribeWakeAudio } from './api'
 import {
   isGlassesMicActive,
+  isClearVoiceMicRunning,
   setBackgroundAudioTap,
   isBackgroundMicRunning,
   getBackgroundMicPacketCount,
+  getLastBackgroundPacketAt,
+  getBackgroundOpenedAt,
+  restartBackgroundAudioTap,
 } from './audio'
 import { getHubPrefs, subscribeHubConfig, updateHubPrefs, ALL_HUB_MODULES } from './hubConfig'
 import { isClearVoiceDimFloorActive } from './clearVoiceClient'
@@ -14,7 +18,7 @@ import {
   sendSmsReply,
   type ContactEntry,
 } from './smsClient'
-import { askGrok, setActiveGrokSessionId, refreshGrokSessions } from './grokClient'
+import { askGrok, setActiveGrokSessionId, refreshGrokSessions, getAiProviderConfig, AI_PROVIDER_DEFAULTS } from './grokClient'
 import { askO3, setO3Cursor } from './o3Client'
 import { startDriveNavigation, stopDriveNavigation } from './driveNavClient'
 import { refreshCalendarAgenda } from './calendarClient'
@@ -79,7 +83,7 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Translate [to es/ru/zh] <phrase>',
   '── AI & TERMINALS ──',
   'Open AI Assistant / Ask AI <question>',
-  'Open Grok / Ask Grok <question> / Ask Gemini <question>',
+  'Open / Ask Grok, Claude, Gemini, ChatGPT, DeepSeek, Perplexity, or AI Agent',
   'Open Terminals / Open Claude Code',
   'Open O3 / Ask O3 <question>',
   '── COMMS & APPS ──',
@@ -691,6 +695,8 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const clean = rawCmd.replace(/^[\s,.:;-]+|[\s.!?]+$/g, '').trim()
   if (!clean) return false
   const low = clean.toLowerCase()
+  const prevCommand = lastCommand
+  const prevAt = lastAt
   lastCommand = clean
   lastAt = Date.now()
 
@@ -877,12 +883,15 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
-  // AI Assistant (Grok / Gemini / OpenAI / Custom)
-  const aiAskMatch = clean.match(/^(?:ask\s+(?:ai\s+assistant|assistant|ai|grok|gemini)|grok|gemini)[\s,:-]+(.+)$/i)
-  if (aiAskMatch?.[1]) {
+  // AI Assistant (Grok / Claude / Gemini / ChatGPT / OpenAI / Popular & Custom models)
+  const aiAskMatch = clean.match(
+    /^(?:ask\s+(?:ai\s+assistant|ai\s+agent|assistant|agent|ai|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot)|grok|grock|groq|brock|grog|xai|gemini|chat\s*gpt|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|mistral|qwen|kimi|ollama)[\s,:-]+(.+)$/i
+  )
+  const aiAskPrompt = aiAskMatch?.[1]?.trim() || ''
+  if (aiAskPrompt && !/^(?:app|screen|tab|window)$/i.test(aiAskPrompt)) {
     setActiveGrokSessionId(null)
     glassesBridge?.({ screen: 'grok' })
-    void askGrok(aiAskMatch[1].trim(), null)
+    void askGrok(aiAskPrompt, null)
     return true
   }
 
@@ -931,7 +940,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const navMatch = clean.match(/^(?:navigate\s+to|directions\s+to|drive\s+to|take\s+me\s+to)\s+(.+)$/i)
   if (
     navMatch?.[1] &&
-    !/^(?:the\s+)?(?:ai|ai\s+assistant|assistant|grok|gemini|o3|terminals?|claude|claude\s+code|shell|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|voice\s+notes?|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
+    !/^(?:the\s+)?(?:ai|ai\s+assistant|ai\s+agent|agent|assistant|chatbot|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude|claud|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot|o3|terminals?|claude\s+code|shell|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|voice\s+notes?|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
       navMatch[1].trim()
     )
   ) {
@@ -1020,6 +1029,43 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     .replace(/\s+(?:app|screen|tab|window)$/, '')
     .trim()
 
+  const aiOpenAliases = new Set([
+    'ai', 'ai assistant', 'ai agent', 'agent', 'assistant', 'chatbot', 'chat bot',
+    'grok', 'grock', 'groq', 'brock', 'grog', 'opengrok', 'opengrock', 'xai', 'x ai',
+    'gemini', 'google gemini', 'google ai',
+    'chatgpt', 'chat gpt', 'gpt', 'openai', 'open ai',
+    'claude', 'claud', 'clawd', 'anthropic',
+    'perplexity', 'deepseek', 'deep seek', 'meta ai', 'llama', 'mistral', 'qwen', 'kimi',
+    'ollama', 'local ai', 'microsoft copilot',
+  ])
+  const matchesConfiguredAi = (() => {
+    if (strippedTarget.length < 3) return false
+    const cfg = getAiProviderConfig()
+    const rawModel = (cfg.model || '').toLowerCase().trim()
+    const provLabel = (AI_PROVIDER_DEFAULTS[cfg.provider]?.label || '').toLowerCase().trim()
+    const cands = new Set<string>()
+    if (rawModel) {
+      cands.add(rawModel)
+      const noTag = rawModel.split(':')[0]?.split('/').pop()?.trim() || ''
+      if (noTag.length >= 3) {
+        cands.add(noTag)
+        const spaced = noTag.replace(/[-_]+/g, ' ').trim()
+        if (spaced.length >= 3) cands.add(spaced)
+        const stem = spaced.split(/[\s\d.]+/)[0]?.trim() || ''
+        if (stem.length >= 3) cands.add(stem)
+      }
+    }
+    if (provLabel.length >= 3) cands.add(provLabel)
+    return cands.has(strippedTarget)
+  })()
+
+  if (aiOpenAliases.has(strippedTarget) || matchesConfiguredAi) {
+    setActiveGrokSessionId(null)
+    void refreshGrokSessions()
+    glassesBridge?.({ screen: 'grok' })
+    return true
+  }
+
   for (const mod of ALL_HUB_MODULES) {
     if (mod.id === 'status') continue
     if (mod.voiceAliases.includes(strippedTarget)) {
@@ -1070,6 +1116,8 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     }
   }
 
+  lastCommand = prevCommand
+  lastAt = prevAt
   return false
 }
 
@@ -1101,7 +1149,7 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
     }
 
     const wasArmed = Date.now() < armedUntil
-    const quick = Boolean(getHubPrefs().quickOmegaCommands)
+    const quick = Boolean(getHubPrefs().voiceWakeEnabled && getHubPrefs().quickOmegaCommands)
     const strictMatch = rawText.match(WAKE_WORD_RE) || (quick ? rawText.match(DIRECT_VERB_WAKE_RE) : null)
     if (strictMatch) {
       setDisplayOff(false)
@@ -1262,10 +1310,15 @@ async function syncWakeTap(): Promise<void> {
     resultOverlayText = ''
     resultOverlayUntil = 0
     micError = ''
+    if (getHubPrefs().quickOmegaCommands) {
+      updateHubPrefs({ quickOmegaCommands: false })
+    }
     await setBackgroundAudioTap(null)
     emit()
   }
 }
+
+let lastStaleRestartAt = 0
 
 export async function toggleVoiceWakeFromUi(): Promise<void> {
   const next = !getHubPrefs().voiceWakeEnabled
@@ -1273,7 +1326,11 @@ export async function toggleVoiceWakeFromUi(): Promise<void> {
     const allowed = await requestMicConsent('"Hey Omega" voice wake')
     if (!allowed) return
   }
-  updateHubPrefs({ voiceWakeEnabled: next })
+  updateHubPrefs(
+    next
+      ? { voiceWakeEnabled: true }
+      : { voiceWakeEnabled: false, quickOmegaCommands: false }
+  )
   await syncWakeTap()
 }
 
@@ -1284,10 +1341,46 @@ export function startVoiceWakeEngine(): () => void {
       if (getHubPrefs().voiceWakeEnabled) void syncWakeTap()
     }, 1200)
     keepAliveTimer = setInterval(() => {
-      if (getHubPrefs().voiceWakeEnabled && !isBackgroundMicRunning() && !isGlassesMicActive()) {
+      if (
+        !getHubPrefs().voiceWakeEnabled ||
+        pausedByAppMic ||
+        isGlassesMicActive() ||
+        isClearVoiceMicRunning()
+      ) {
+        return
+      }
+      if (!isBackgroundMicRunning()) {
         void syncWakeTap()
+        return
+      }
+      if (typeof document !== 'undefined' && document.hidden) return
+      const now = Date.now()
+      const lastPkt = getLastBackgroundPacketAt()
+      const openedAt = getBackgroundOpenedAt()
+      const refTs = lastPkt > 0 ? lastPkt : openedAt
+      if (refTs > 0 && now - refTs > 10_000 && now - lastStaleRestartAt > 12_000) {
+        lastStaleRestartAt = now
+        void restartBackgroundAudioTap().then(() => emit())
       }
     }, 4000)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !getHubPrefs().voiceWakeEnabled) return
+        if (pausedByAppMic || isGlassesMicActive() || isClearVoiceMicRunning()) return
+        if (!isBackgroundMicRunning()) {
+          void syncWakeTap()
+          return
+        }
+        const now = Date.now()
+        const lastPkt = getLastBackgroundPacketAt()
+        const openedAt = getBackgroundOpenedAt()
+        const refTs = lastPkt > 0 ? lastPkt : openedAt
+        if (refTs > 0 && now - refTs > 3_000 && now - lastStaleRestartAt > 5_000) {
+          lastStaleRestartAt = now
+          void restartBackgroundAudioTap().then(() => emit())
+        }
+      })
+    }
     subscribeHubConfig(() => {
       if (getHubPrefs().voiceWakeEnabled !== lastSyncedVoiceWake) {
         void syncWakeTap()

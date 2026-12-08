@@ -19,6 +19,9 @@ export async function emergencyReleaseAudio(): Promise<void> {
     fgActive = false
     bgTap = null
     cvTap = null
+    bgPacketCount = 0
+    lastBgPacketAt = 0
+    bgOpenedAt = 0
     if (!hwOpen) return
     unsubscribe?.()
     unsubscribe = null
@@ -38,6 +41,8 @@ export interface AudioFrameMeta {
 
 let cvTap: ((pcm: Uint8Array, meta?: AudioFrameMeta) => void) | null = null
 let bgPacketCount = 0
+let lastBgPacketAt = 0
+let bgOpenedAt = 0
 let syncPromise: Promise<boolean> | null = null
 
 async function getBridge() {
@@ -103,12 +108,14 @@ async function ensureHardwareState(): Promise<boolean> {
           })
         } else if (bgTap) {
           bgPacketCount++
+          lastBgPacketAt = Date.now()
           bgTap(u8)
         }
       })
       try {
         await bridge.audioControl(true)
         hwOpen = true
+        if (bgTap) bgOpenedAt = Date.now()
         return true
       } catch (err) {
         console.warn('[audio] audioControl(true) failed:', err)
@@ -172,7 +179,13 @@ export async function setBackgroundAudioTap(
   tap: ((pcm: Uint8Array) => void) | null
 ): Promise<boolean> {
   bgTap = tap
-  if (!tap) bgPacketCount = 0
+  if (!tap) {
+    bgPacketCount = 0
+    lastBgPacketAt = 0
+    bgOpenedAt = 0
+  } else {
+    bgOpenedAt = Date.now()
+  }
   return ensureHardwareState()
 }
 
@@ -197,4 +210,34 @@ export function isClearVoiceMicRunning(): boolean {
 
 export function getBackgroundMicPacketCount(): number {
   return bgPacketCount
+}
+
+export function getLastBackgroundPacketAt(): number {
+  return lastBgPacketAt
+}
+
+export function getBackgroundOpenedAt(): number {
+  return bgOpenedAt
+}
+
+export async function restartBackgroundAudioTap(): Promise<boolean> {
+  if (fgActive || cvTap !== null || bgTap === null) return hwOpen
+  if (syncPromise) return syncPromise
+  try {
+    const bridge = await getBridge()
+    if (hwOpen) {
+      try {
+        await bridge.audioControl(false)
+      } catch {}
+      unsubscribe?.()
+      unsubscribe = null
+      hwOpen = false
+    }
+    await new Promise((r) => setTimeout(r, 150))
+    lastBgPacketAt = 0
+    bgOpenedAt = Date.now()
+    return await ensureHardwareState()
+  } catch {
+    return false
+  }
 }

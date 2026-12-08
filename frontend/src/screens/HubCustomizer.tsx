@@ -2059,19 +2059,27 @@ export function HubCustomizerCard() {
                   </Button>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <div
+                  className={`flex items-center justify-between gap-2 border-t border-white/10 pt-2 ${!vw.enabled ? 'opacity-50' : ''}`}
+                >
                   <div>
                     <div className="text-[12px] font-medium">Quick &quot;Omega&quot; Commands</div>
                     <div className="text-[11px] text-text-dim leading-snug">
-                      OFF (default): always say &quot;Hey Omega, ...&quot;. ON: say &quot;Hey Omega&quot; to wake, then say &quot;Omega, ...&quot; without &quot;Hey&quot; while active.
+                      {vw.enabled
+                        ? 'OFF (default): always say "Hey Omega, ...". ON: say "Hey Omega" to wake, then say "Omega, ..." without "Hey" while active.'
+                        : 'Requires "Hey Omega" Hands-Free Voice to be ON.'}
                     </div>
                   </div>
                   <Button
-                    variant={prefs.quickOmegaCommands ? 'secondary' : 'ghost'}
+                    variant={vw.enabled && prefs.quickOmegaCommands ? 'secondary' : 'ghost'}
                     size="sm"
-                    onClick={() => updateHubPrefs({ quickOmegaCommands: !prefs.quickOmegaCommands })}
+                    disabled={!vw.enabled}
+                    onClick={() => {
+                      if (!vw.enabled) return
+                      updateHubPrefs({ quickOmegaCommands: !prefs.quickOmegaCommands })
+                    }}
                   >
-                    {prefs.quickOmegaCommands ? 'ON' : 'OFF'}
+                    {vw.enabled && prefs.quickOmegaCommands ? 'ON' : 'OFF'}
                   </Button>
                 </div>
 
