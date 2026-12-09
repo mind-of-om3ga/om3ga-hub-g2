@@ -2,7 +2,7 @@ import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getBaseDataDir, getCurrentTenantId, getTenantDataDir, getTenantFile, isHostedMode } from './tenants.ts'
+import { getBaseDataDir, getCurrentTenant, getCurrentTenantId, getTenantDataDir, getTenantFile, isHostedMode } from './tenants.ts'
 import { paginateText } from './o3Bridge.ts'
 import { syncGrokSessionMarkdown, removeGrokSessionMarkdown } from './markdownSync.ts'
 
@@ -222,9 +222,11 @@ function summarize(s: GrokSession) {
 export function grokStatusHandler(_req: Request, res: Response): void {
   const sessions = getSessions()
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
+  const tenant = getCurrentTenant()
+  const allowServerKey = !isHostedMode() || tenant?.tier === 'beta' || tenant?.tier === 'admin'
   res.json({
     ok: true,
-    configured: Boolean(loadApiKey()),
+    configured: allowServerKey && Boolean(loadApiKey()),
     model: DEFAULT_MODEL,
     sessions: sessions.map(summarize),
   })
@@ -265,6 +267,19 @@ export async function grokAskHandler(
   if (!text) {
     res.status(400).json({ error: 'text required' })
     return
+  }
+
+  if (isHostedMode()) {
+    const tenant = getCurrentTenant()
+    if (!tenant || (tenant.tier !== 'beta' && tenant.tier !== 'admin')) {
+      const msg = 'Add your own AI API key in OM3GA HUB -> AI Chat to use AI Chat on a standard Hosted plan.'
+      res.status(403).json({
+        ok: false,
+        error: msg,
+        pages: paginateText(msg, cols, rows),
+      })
+      return
+    }
   }
 
   const apiKey = loadApiKey()

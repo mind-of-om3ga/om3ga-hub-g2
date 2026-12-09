@@ -3,6 +3,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import { loadConfig, saveSettings, type SettingsUpdate } from './config.ts'
 import { bearerAuth, extractToken, verifyAnyToken } from './auth.ts'
 import { isHostedMode } from './tenants.ts'
+import { redeemInviteHandler } from './invites.ts'
 import {
   hubStatusHandler,
   hubWaitlistHandler,
@@ -127,6 +128,7 @@ app.get('/api/public/hub/status', hubStatusHandler)
 app.post('/api/public/hub/waitlist', express.json({ limit: '64kb' }), hubWaitlistHandler)
 app.post('/api/public/hub/checkout', express.json({ limit: '64kb' }), (req, res) => { void hubCheckoutHandler(req, res) })
 app.get('/api/public/hub/claim', (req, res) => { void hubClaimHandler(req, res) })
+app.post('/api/public/hub/redeem', express.json({ limit: '16kb' }), redeemInviteHandler)
 
 const authed = express.Router()
 authed.use(bearerAuth(cfg.token))

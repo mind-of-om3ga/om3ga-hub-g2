@@ -141,6 +141,39 @@ export function setTenantActiveByStripe(opts: {
   return target
 }
 
+export function provisionInvitedTenant(opts: {
+  label: string
+  tier?: TenantTier
+}): { tenant: TenantRecord; token: string } {
+  const list = loadRegistry(true)
+  const label = (opts.label || 'beta-tester').trim() || 'beta-tester'
+  const tier: TenantTier = opts.tier === 'paid' || opts.tier === 'admin' ? opts.tier : 'beta'
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'tester'
+  const id = `${slug}-${randomBytes(3).toString('hex')}`
+  const token = `om3ga_${randomBytes(24).toString('base64url')}`
+  const rec: TenantRecord = {
+    id,
+    label,
+    tier,
+    tokenHash: hashToken(token),
+    active: true,
+    createdAt: Date.now(),
+  }
+  list.push(rec)
+  saveRegistry(list)
+  getTenantDataDir(id)
+  return { tenant: rec, token }
+}
+
+export function setTenantActiveById(id: string, active: boolean): TenantRecord | null {
+  const list = loadRegistry(true)
+  const target = list.find((t) => t.id === id)
+  if (!target) return null
+  target.active = active
+  saveRegistry(list)
+  return target
+}
+
 export function rotateTenantTokenById(id: string): { tenant: TenantRecord; token: string } | null {
   const list = loadRegistry(true)
   const target = list.find((t) => t.id === id && t.active)
