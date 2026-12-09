@@ -18,6 +18,10 @@ import {
   getRecentNavDests,
   getNavUnit,
   setNavUnit,
+  isNavVoiceGuidanceEnabled,
+  setNavVoiceGuidanceEnabled,
+  unlockNavSpeech,
+  speakNavTestPhrase,
   getNavStartOverride,
   setNavStartOverride,
   formatNavDistance,
@@ -114,8 +118,10 @@ export function NavManagerCard() {
   const places = getSavedNavPlaces()
   const recents = getRecentNavDests()
   const unit = getNavUnit()
+  const voiceOn = isNavVoiceGuidanceEnabled()
 
   async function handleStartQuery(targetQuery?: string) {
+    if (isNavVoiceGuidanceEnabled()) unlockNavSpeech()
     setLocalMsg(null)
     setNavStartOverride(startFrom)
     const q = (targetQuery ?? destInput).trim()
@@ -127,6 +133,7 @@ export function NavManagerCard() {
   }
 
   async function handlePickSuggestion(s: NavSuggestion) {
+    if (isNavVoiceGuidanceEnabled()) unlockNavSpeech()
     setLocalMsg(null)
     setNavStartOverride(startFrom)
     const res = await startDriveNavigationResolved({
@@ -319,6 +326,30 @@ export function NavManagerCard() {
               KM/H
             </Button>
           </div>
+        </div>
+
+        {/* Optional Spoken Voice Guidance (Default OFF — Phone / AirPods / Car Bluetooth) */}
+        <div className="flex items-center justify-between gap-2 rounded border border-white/15 bg-black/15 px-2.5 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold">Voice Guidance (Optional)</div>
+            <div className="text-[11px] text-text-dim leading-snug">
+              {voiceOn
+                ? 'ON — spoken turn cues play through Phone, AirPods, or Car Bluetooth.'
+                : 'OFF by default — silent visual turn-by-turn on glasses.'}
+            </div>
+          </div>
+          <Button
+            variant={voiceOn ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => {
+              const next = !voiceOn
+              if (next) unlockNavSpeech()
+              setNavVoiceGuidanceEnabled(next)
+              if (next) speakNavTestPhrase('Navigation voice on')
+            }}
+          >
+            {voiceOn ? '🔊 ON' : '🔇 OFF'}
+          </Button>
         </div>
 
         <div className="space-y-1.5">

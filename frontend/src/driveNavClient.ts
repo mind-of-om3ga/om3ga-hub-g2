@@ -1,3 +1,4 @@
+import { setTtsEchoGate } from './voiceWakeClient'
 import { setDisplayOff } from './displayState'
 import { readPersistedSync, writePersisted, registerPersistedKey } from './persistStorage'
 
@@ -108,6 +109,175 @@ function loadCfg(): NavConfig {
 let savedPlaces: SavedNavPlace[] = loadPlaces()
 let recentDests: RecentNavDest[] = loadRecents()
 let navCfg: NavConfig = loadCfg()
+
+
+const LS_NAV_VOICE_KEY = 'om3ga_nav_voice_v1'
+let navVoiceGuidanceEnabled = (() => {
+  try {
+    return readPersistedSync(LS_NAV_VOICE_KEY) === '1'
+  } catch {
+    return false
+  }
+})()
+let navSpeakToken = 0
+let navSpeakTimer: ReturnType<typeof setTimeout> | null = null
+let lastSpokenRouteAt = 0
+let lastSpokenStepIdx = -1
+let lastSpokenStage: 'none' | 'far' | 'approach' | 'now' | 'arrived' = 'none'
+
+export function isNavVoiceGuidanceEnabled(): boolean {
+  return navVoiceGuidanceEnabled
+}
+
+export function stopNavSpeech(): void {
+  navSpeakToken += 1
+  if (navSpeakTimer) {
+    clearTimeout(navSpeakTimer)
+    navSpeakTimer = null
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel() } catch {}
+  }
+  setTtsEchoGate(false, 200)
+}
+
+export function unlockNavSpeech(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.getVoices() } catch {}
+  }
+}
+
+function speakNavPhrase(phrase: string, force = false): void {
+  if (!force && !navVoiceGuidanceEnabled) return
+  const clean = phrase.trim()
+  if (!clean) return
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+  try {
+    stopNavSpeech()
+    const myTok = ++navSpeakToken
+    const utter = new SpeechSynthesisUtterance(clean)
+    utter.lang = 'en-US'
+    utter.rate = 1.0
+    const voices = window.speechSynthesis.getVoices()
+    const match =
+      voices.find((v) => v.lang.toLowerCase() === 'en-us') ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('en'))
+    if (match) utter.voice = match
+
+    let finished = false
+    const done = () => {
+      if (finished) return
+      finished = true
+      if (myTok === navSpeakToken) {
+        if (navSpeakTimer) {
+          clearTimeout(navSpeakTimer)
+          navSpeakTimer = null
+        }
+        setTtsEchoGate(false, 450)
+      }
+    }
+    utter.onend = done
+    utter.onerror = done
+    setTtsEchoGate(true)
+    navSpeakTimer = setTimeout(done, 12_000)
+    window.speechSynthesis.speak(utter)
+  } catch {
+    setTtsEchoGate(false, 0)
+  }
+}
+
+export function speakNavTestPhrase(phrase = 'Navigation voice on'): void {
+  speakNavPhrase(phrase, true)
+}
+
+export function setNavVoiceGuidanceEnabled(enabled: boolean): void {
+  navVoiceGuidanceEnabled = Boolean(enabled)
+  try {
+    writePersisted(LS_NAV_VOICE_KEY, navVoiceGuidanceEnabled ? '1' : '0')
+  } catch {}
+  if (!navVoiceGuidanceEnabled) {
+    stopNavSpeech()
+  }
+  emit()
+}
+
+function formatSpokenDistance(meters: number): string {
+  const m = Math.max(0, meters)
+  if (navCfg.unit === 'km') {
+    if (m < 300) return `${Math.max(50, Math.round(m / 50) * 50)} meters`
+    const km = m / 1000
+    return km >= 10 ? `${Math.round(km)} kilometers` : `${km.toFixed(1)} kilometers`
+  }
+  const feet = m * 3.28084
+  if (feet < 1000) return `${Math.max(100, Math.round(feet / 100) * 100)} feet`
+  const miles = m / 1609.344
+  if (miles < 0.25) return 'a quarter mile'
+  if (miles < 0.6 && miles >= 0.4) return 'half a mile'
+  return miles >= 10 ? `${Math.round(miles)} miles` : `${miles.toFixed(1)} miles`
+}
+
+function formatSpokenCue(step: NavStep): string {
+  const raw = (step.cueShort || '').toLowerCase()
+  let action = 'Continue'
+  if (raw.includes('u-turn')) action = 'Make a U-turn'
+  else if (raw.includes('sharp left')) action = 'Make a sharp left'
+  else if (raw.includes('sharp right')) action = 'Make a sharp right'
+  else if (raw.includes('slight left') || raw.includes('keep left')) action = 'Keep left'
+  else if (raw.includes('slight right') || raw.includes('keep right')) action = 'Keep right'
+  else if (raw.includes('left')) action = 'Turn left'
+  else if (raw.includes('right')) action = 'Turn right'
+  else if (raw.includes('roundabout') || raw.includes('rotary')) action = 'Take the roundabout'
+  else if (raw.includes('merge')) action = 'Merge'
+  else if (raw.includes('exit')) action = 'Take the exit'
+  else if (raw.includes('arrive')) action = 'Arrive'
+  const road = (step.roadName || '').trim()
+  if (!road || /^unnamed/i.test(road) || action === 'Arrive') return action
+  return `${action} onto ${road}`
+}
+
+function maybeAnnounceRouteProgress(route: ActiveNavRoute, isFreshStart = false): void {
+  if (!navVoiceGuidanceEnabled) return
+  if (route.startedAt !== lastSpokenRouteAt) {
+    lastSpokenRouteAt = route.startedAt
+    lastSpokenStepIdx = -1
+    lastSpokenStage = 'none'
+  }
+  if (route.arrived) {
+    if (lastSpokenStage !== 'arrived') {
+      lastSpokenStage = 'arrived'
+      speakNavPhrase(`You have arrived at ${route.destinationLabel}.`)
+    }
+    return
+  }
+  const step = route.steps[route.currentStepIndex]
+  if (!step) return
+  const d = route.distanceToNextMeters
+  const cue = formatSpokenCue(step)
+
+  if (isFreshStart) {
+    lastSpokenStepIdx = route.currentStepIndex
+    lastSpokenStage = d <= 45 ? 'now' : d <= 260 ? 'approach' : 'far'
+    const distPart = d <= 45 ? 'Now' : `In ${formatSpokenDistance(d)}`
+    speakNavPhrase(`Starting navigation to ${route.destinationLabel}. ${distPart}, ${cue}.`)
+    return
+  }
+
+  if (route.currentStepIndex !== lastSpokenStepIdx) {
+    lastSpokenStepIdx = route.currentStepIndex
+    lastSpokenStage = d <= 45 ? 'now' : d <= 260 ? 'approach' : 'far'
+    const distPart = d <= 45 ? 'Now' : `In ${formatSpokenDistance(d)}`
+    speakNavPhrase(`${distPart}, ${cue}.`)
+    return
+  }
+
+  if (d <= 45 && lastSpokenStage !== 'now') {
+    lastSpokenStage = 'now'
+    speakNavPhrase(`${cue} now.`)
+  } else if (d <= 260 && d > 45 && lastSpokenStage === 'far') {
+    lastSpokenStage = 'approach'
+    speakNavPhrase(`In ${formatSpokenDistance(d)}, ${cue}.`)
+  }
+}
 
 let activeRoute: ActiveNavRoute | null = null
 let pendingGlassesAutoOpen = false
@@ -607,6 +777,7 @@ function applyPositionUpdate(lat: number, lon: number, speedMps: number | null, 
   if (arrivedNow && activeRoute.simulating) {
     stopNavSimulationInternal()
   }
+  maybeAnnounceRouteProgress(activeRoute, false)
 
   if (allowOffRouteRecalc && !arrivedNow) {
     const offDist = minDistanceToPolylineMeters(lat, lon, activeRoute.routeCoords)
@@ -948,6 +1119,7 @@ export async function startDriveNavigationResolved(dest: {
     navBusy = false
     void acquireWakeLock()
     startGpsWatch()
+    maybeAnnounceRouteProgress(activeRoute, true)
     emit()
     return { ok: true }
   } catch (err) {
@@ -1032,7 +1204,9 @@ export async function startDriveNavigation(destinationQuery: string): Promise<{ 
 export function stopDriveNavigation(): void {
   stopNavSimulationInternal()
   stopGpsWatch()
+  stopNavSpeech()
   void releaseWakeLock()
+  pendingGlassesAutoOpen = false
   activeRoute = null
   navError = null
   emit()

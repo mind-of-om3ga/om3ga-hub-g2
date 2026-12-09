@@ -148,9 +148,10 @@ Open **OM3GA HUB -> Drive Nav**:
 2. Choose **MPH** or **KM/H**.
 3. Type any street address, business, city, or Maps link and tap **Go** (or tap a live autocomplete suggestion).
    * Your G2 glasses **automatically wake and switch straight into Turn-by-Turn Navigation**.
-4. Tap the full-width **■ Stop Navigation** button on the phone card (or say `"Hey Omega, stop navigation"`) to end the route.
-5. **Saved Places:** Tap **+ Pin Place** to save favorites (`Home`, `Work`, `Shop`, `Cabin`) for 1-tap launch on phone and glasses.
-6. **Testing Without Driving:** Tap **▶ Test Sim** to simulate driving at 55 MPH, **Next »** to advance turns, or tap **Origin override** to test routing from a custom starting city.
+4. **Optional Voice Guidance (Default OFF):** Toggle **Voice Guidance** ON inside the Drive Nav card to hear spoken turn-by-turn cues automatically routed through your **phone speaker, AirPods, or car Bluetooth**.
+5. Tap the full-width **■ Stop Navigation** button on the phone card (or say `"Hey Omega, stop navigation"`) to end the route.
+6. **Saved Places:** Tap **+ Pin Place** to save favorites (`Home`, `Work`, `Shop`, `Cabin`) for 1-tap launch on phone and glasses.
+7. **Testing Without Driving:** Tap **▶ Test Sim** to simulate driving at 55 MPH, **Next »** to advance turns, or tap **Origin override** to test routing from a custom starting city.
 
 ---
 

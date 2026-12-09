@@ -452,8 +452,20 @@ function ReadmeViewerModal({ open, onClose }: { open: boolean; onClose: () => vo
 
 function UserNotesCard({ onOpenReadme }: { onOpenReadme: () => void }) {
   const [open, setOpen] = useState(false)
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  function toggleOpen() {
+    const next = !open
+    setOpen(next)
+    if (next) {
+      setTimeout(() => {
+        try {
+          cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+        } catch {}
+      }, 80)
+    }
+  }
   return (
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+    <div ref={cardRef} className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-normal-subtitle">Quick Reference &amp; Status Icons</div>
@@ -461,7 +473,7 @@ function UserNotesCard({ onOpenReadme }: { onOpenReadme: () => void }) {
             Glasses status dots, brightness Level 1 rule &amp; link to full Setup README.
           </div>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => setOpen((v) => !v)}>
+        <Button variant="secondary" size="sm" onClick={toggleOpen}>
           {open ? 'Hide' : 'Open'}
         </Button>
       </div>
@@ -1605,7 +1617,7 @@ export function HubCustomizerCard() {
       </button>
 
       {/* Live Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5">
+      <div className="flex flex-nowrap items-center justify-between gap-2 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5 min-h-[44px]">
         <div className="flex items-center gap-2">
           <Badge>{online ? '● Online' : '○ Offline'}</Badge>
           {batPill && <Badge>{batPill}</Badge>}
@@ -2180,14 +2192,14 @@ export function HubCustomizerCard() {
                       : 'CONNECTING G2…'
             return (
               <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-normal-subtitle">&quot;Hey Omega&quot; Hands-Free Voice</span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-normal-subtitle">&quot;Hey Omega&quot; Hands-Free Voice</div>
+                    <div className="h-[24px] flex items-center">
                       <Badge>{badgeTxt}</Badge>
                     </div>
                     <div className="text-[11px] text-text-dim leading-snug">
-                      Hands-free G2 glasses mic listener. Say &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, open AI Assistant&quot;, &quot;Hey Omega, open Terminals&quot;, or &quot;Hey Omega, navigate to...&quot;.
+                      Hands-free G2 glasses mic listener. Say &quot;Hey Omega, start Clear Voice&quot;, &quot;Hey Omega, open AI Chat&quot;, &quot;Hey Omega, open Terminals&quot;, or &quot;Hey Omega, navigate to...&quot;.
                     </div>
                   </div>
                   <Button
@@ -2206,7 +2218,7 @@ export function HubCustomizerCard() {
                     <div className="text-[12px] font-medium">Quick &quot;Omega&quot; Commands</div>
                     <div className="text-[11px] text-text-dim leading-snug">
                       {vw.enabled
-                        ? 'OFF (default): always say "Hey Omega, ...". ON: say "Hey Omega" to wake, then say "Omega, ..." without "Hey" while active.'
+                        ? 'OFF (default): always say "Hey Omega, ...". ON: drop "Hey" — say "Omega" to wake or "Omega, <command>" directly.'
                         : 'Requires "Hey Omega" Hands-Free Voice to be ON.'}
                     </div>
                   </div>
@@ -2237,17 +2249,13 @@ export function HubCustomizerCard() {
                 )}
 
                 {vw.enabled && (
-                  <div className="border-t border-white/10 pt-2 space-y-2">
-                    {vw.lastHeard && (
-                      <div className="text-[11px] font-mono text-text-dim">
-                        Last heard: &quot;{vw.lastHeard}&quot;
-                      </div>
-                    )}
-                    {vw.lastCommand && (
-                      <div className="text-[11px] font-mono text-emerald-400">
-                        Last routed: &quot;{vw.lastCommand}&quot;
-                      </div>
-                    )}
+                  <div className="border-t border-white/10 pt-2 space-y-1">
+                    <div className="h-[20px] leading-[20px] truncate text-[11px] font-mono text-text-dim">
+                      {vw.lastHeard ? `Last heard: "${vw.lastHeard}"` : 'Last heard: —'}
+                    </div>
+                    <div className="h-[20px] leading-[20px] truncate text-[11px] font-mono text-emerald-700">
+                      {vw.lastCommand ? `Last routed: "${vw.lastCommand}"` : 'Last routed: —'}
+                    </div>
                   </div>
                 )}
               </div>
