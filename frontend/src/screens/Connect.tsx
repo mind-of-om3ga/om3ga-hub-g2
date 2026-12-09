@@ -4,6 +4,7 @@ import { storageGet, storageSet, storageRemove } from 'even-toolkit/storage'
 import { store, useAppState } from '../store'
 import { OM3GA_CONFIG } from '../om3gaConfig'
 import { bootstrap, bootstrapCompanion, checkHealth, deleteSession } from '../api'
+import { redeemInviteCode } from '../inviteClient'
 
 const LS_URL = 'cc-g2.backendUrl'
 const LS_TOK = 'cc-g2.token'
@@ -99,6 +100,9 @@ export function Connect() {
   const [saving, setSaving] = useState(false)
   const [diagnose, setDiagnose] = useState<DiagnoseResult | null>(null)
   const [showSetup, setShowSetup] = useState(false)
+  const [inviteCode, setInviteCode] = useState('')
+  const [inviteBusy, setInviteBusy] = useState(false)
+  const [inviteMsg, setInviteMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [compUrlInput, setCompUrlInput] = useState('')
   const [compTokInput, setCompTokInput] = useState('')
   const [savingComp, setSavingComp] = useState(false)
@@ -229,6 +233,32 @@ export function Connect() {
     }
   }
 
+  useEffect(() => {
+    if (state.backendUrl) setUrlInput(state.backendUrl)
+    if (state.token) setTokenInput(state.token)
+    if (state.backendUrl && state.token && state.connection === 'ok') {
+      setShowSetup(false)
+    }
+  }, [state.backendUrl, state.token, state.connection])
+
+  async function onRedeemInvite() {
+    if (!inviteCode.trim() || inviteBusy) return
+    setInviteBusy(true)
+    setInviteMsg(null)
+    try {
+      const r = await redeemInviteCode(inviteCode)
+      if (r.ok) {
+        setInviteCode('')
+        setInviteMsg({ ok: true, text: `Activated for ${r.label || 'Beta Tester'}!` })
+        setShowSetup(false)
+      } else {
+        setInviteMsg({ ok: false, text: r.error || 'Invite activation failed.' })
+      }
+    } finally {
+      setInviteBusy(false)
+    }
+  }
+
   async function onSave() {
     const url = urlInput.trim().replace(/\/$/, '')
     const token = tokenInput.trim()
@@ -309,9 +339,32 @@ export function Connect() {
       )}
 
       {showSetup && (
-        <div className="space-y-2 rounded bg-surface p-3">
+        <div className="space-y-2.5 rounded bg-surface p-3">
+          <div className="space-y-1.5 border-b border-black/10 pb-2.5">
+            <label className="text-normal-detail text-text-dim">Quick Activate (Beta Invite Code)</label>
+            <div className="flex gap-2">
+              <Input
+                type="text"
+                placeholder="OM3GA-XXXXXX"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+              />
+              <Button
+                variant="highlight"
+                onClick={() => void onRedeemInvite()}
+                disabled={inviteBusy || !inviteCode.trim()}
+              >
+                {inviteBusy ? 'Activating…' : 'Activate'}
+              </Button>
+            </div>
+            {inviteMsg && (
+              <div className={`text-xs ${inviteMsg.ok ? 'text-positive' : 'text-negative'}`}>
+                {inviteMsg.text}
+              </div>
+            )}
+          </div>
           <div className="space-y-1">
-            <label className="text-normal-detail text-text-dim">Backend URL</label>
+            <label className="text-normal-detail text-text-dim">Backend URL (Manual / Self-Hosted)</label>
             <Input type="url" placeholder="https://api.om3ga.ai" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
           </div>
           <div className="space-y-1">

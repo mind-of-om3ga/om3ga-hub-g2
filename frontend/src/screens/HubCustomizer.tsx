@@ -102,6 +102,12 @@ import {
   type DisplayBrightnessLevel,
 } from '../displayState'
 import { Connect, TerminalSessionsPanel } from './Connect'
+import {
+  redeemInviteCode,
+  getLastInviteNotice,
+  clearLastInviteNotice,
+  subscribeInviteNotice,
+} from '../inviteClient'
 import { HostedModuleNotice } from './HostedModuleNotice'
 import { SettingsCard } from './Settings'
 import { AiAssistantCard } from './AiAssistantCard'
@@ -1342,20 +1348,100 @@ function CopilotPhoneScreen() {
 
 function UnconfiguredHomeBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
   const app = useAppState()
-  if (app.backendUrl && app.token) return null
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [notice, setNotice] = useState(getLastInviteNotice)
+
+  useEffect(() => {
+    return subscribeInviteNotice(() => setNotice(getLastInviteNotice()))
+  }, [])
+
+  async function handleActivate() {
+    if (!code.trim() || busy) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const res = await redeemInviteCode(code)
+      if (!res.ok) {
+        setErr(res.error || 'Could not activate invite code.')
+      } else {
+        setCode('')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (app.backendUrl && app.token) {
+    if (!notice) return null
+    return (
+      <div className="rounded-xl border border-emerald-600/40 bg-emerald-500/10 p-3 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[14px] font-bold text-text">
+            ✓ {notice.reclaimed ? 'Restored' : 'Activated'} for {notice.label}
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => clearLastInviteNotice()}>
+            Dismiss
+          </Button>
+        </div>
+        <div className="text-[12px] text-text-dim leading-snug">
+          Connected to <span className="font-mono text-text">api.om3ga.ai</span>.{' '}
+          {notice.includeAi
+            ? 'Voice Wake, Clear Voice, Navigation, and bundled AI Chat are all ready on your G2 glasses.'
+            : 'Voice Wake, Clear Voice, and Navigation are ready on your G2 glasses.'}
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div className="rounded-lg border border-white/25 bg-white/10 p-3 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-white">Connect Your OM3GA Backend</div>
-        <Button variant="highlight" size="sm" onClick={onOpenSettings}>
+    <div className="rounded-xl border border-black/20 bg-black/5 p-3.5 space-y-3">
+      <div className="space-y-0.5">
+        <div className="text-[15px] font-bold text-text">Have a Beta Invite Code?</div>
+        <div className="text-[12px] text-text-dim leading-snug">
+          Enter the short code texted to you and tap <strong>Activate</strong> — everything connects automatically.
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={code}
+          onChange={(e) => setCode(e.target.value.toUpperCase())}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleActivate()
+          }}
+          placeholder="OM3GA-XXXXXX"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          className="flex-1 min-w-0 rounded-lg border border-black/25 bg-input-bg text-text px-3 py-2 text-[14px] font-mono tracking-wider uppercase"
+        />
+        <Button
+          variant="highlight"
+          size="default"
+          disabled={busy || !code.trim()}
+          onClick={() => void handleActivate()}
+        >
+          {busy ? 'Activating…' : 'Activate'}
+        </Button>
+      </div>
+
+      {err && (
+        <div className="rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[12px] text-red-700">
+          {err}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 border-t border-black/10 pt-2.5">
+        <div className="text-[11px] text-text-dim leading-snug">
+          Have a bearer token or self-hosting? Crypto, Drive Nav &amp; local Calendar work offline now.
+        </div>
+        <Button variant="secondary" size="sm" onClick={onOpenSettings} className="shrink-0">
           Server Setup
         </Button>
       </div>
-      <p className="text-xs text-text-dim leading-relaxed">
-        Paste your <span className="font-mono text-text">om3ga_...</span> token to connect to{' '}
-        <span className="font-mono text-text">api.om3ga.ai</span> (or enter your own self-hosted server).
-        Crypto prices, Drive Nav, and local Calendar work offline right now.
-      </p>
     </div>
   )
 }
