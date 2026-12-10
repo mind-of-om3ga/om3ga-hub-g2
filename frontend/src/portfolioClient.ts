@@ -149,7 +149,9 @@ function maskApiKey(k: string): string {
 }
 
 function isHostedBackend(): boolean {
-  return Boolean(store.getState().hostedMode)
+  const st = store.getState()
+  if (st.hostedMode) return true
+  return /:\/\/api\.om3ga\.ai(\/|$)/i.test(st.backendUrl || '')
 }
 
 function dedupeClientSources(list: PortfolioSource[]): PortfolioSource[] {
@@ -178,6 +180,7 @@ registerPersistedKey(LS_PORTFOLIO_CFG_KEY, () => {
 
 registerPersistedKey(LS_PORTFOLIO_API_CREDS_KEY, () => {
   phoneApiCreds = loadPhoneApiCreds()
+  emit()
 })
 
 registerPersistedKey(LS_PORTFOLIO_DEL_KEY, () => {

@@ -82,6 +82,16 @@ export function writePersisted(key: string, value: string): void {
 
   try { window.localStorage.setItem(key, value) } catch {}
 
+  if (LOCAL_ONLY_KEYS.has(key)) {
+    void (async () => {
+      const bridge = await getBridgeFast()
+      if (bridge) {
+        try { await bridge.setLocalStorage(key, value) } catch {}
+      }
+    })()
+    return
+  }
+
   const prev = writeTimers.get(key)
   if (prev) clearTimeout(prev)
   writeTimers.set(

@@ -307,8 +307,10 @@ export function Connect() {
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-normal-subtitle">Server Connection</div>
-          <div className="flex items-center gap-2 mt-0.5">
-            <StatusDot connected={connected} />
+          <div className="flex items-center gap-2 mt-0.5 min-w-0">
+            <span className="shrink-0 inline-flex items-center">
+              <StatusDot connected={connected} />
+            </span>
             <span className="text-xs text-text-dim truncate">
               {connected
                 ? `${hostLabel || 'Connected'}${state.hostedMode ? (OM3GA_CONFIG.hostedReleaseStage === 'beta' ? ' · Hosted Beta' : ' · Hosted') : ''}`
@@ -395,8 +397,10 @@ export function Connect() {
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-normal-subtitle">Personal Companion Bridge</div>
-          <div className="flex items-center gap-2 mt-0.5">
-            <StatusDot connected={compConnected || usingPrimaryAsCompanion} />
+          <div className="flex items-center gap-2 mt-0.5 min-w-0">
+            <span className="shrink-0 inline-flex items-center">
+              <StatusDot connected={compConnected || usingPrimaryAsCompanion} />
+            </span>
             <span className="text-xs text-text-dim truncate">
               {compConnected
                 ? `${compHostLabel || 'Connected'} · Slot 2 Active`
