@@ -112,6 +112,10 @@ import { HostedModuleNotice } from './HostedModuleNotice'
 import { SettingsCard } from './Settings'
 import { AiAssistantCard } from './AiAssistantCard'
 import { VoiceNotesCard } from './VoiceNotesCard'
+import { SavedMdFilesCard, HomeSavedFilesBadge, MdAutoSaveBar } from './SavedMdFilesCard'
+import { type MdFileSource } from '../mdFilesClient'
+import { saveClearVoiceTranscriptToMdNow } from '../clearVoiceClient'
+import { saveCopilotConversationToMdNow } from '../copilotConversationClient'
 
 type PhoneTab =
   | 'home'
@@ -121,6 +125,7 @@ type PhoneTab =
   | 'copilot'
   | 'nav'
   | 'notes'
+  | 'files'
   | 'crypto'
   | 'settings'
   | 'advanced'
@@ -654,7 +659,7 @@ function HomeClearVoiceStatus() {
   )
 }
 
-function ClearVoiceFullScreen() {
+function ClearVoiceFullScreen({ onOpenMdFiles }: { onOpenMdFiles: (src: MdFileSource, fileId?: string) => void }) {
   const appState = useAppState()
   const [, setTick] = useState(0)
   const [showAdv, setShowAdv] = useState(false)
@@ -922,13 +927,26 @@ function ClearVoiceFullScreen() {
         <Divider />
 
         <div className="text-[18px] font-bold">Transcript Options</div>
+        <MdAutoSaveBar
+          source="clearvoice"
+          description="Automatically saves finished Clear Voice transcripts as .md files you can open, copy, share, or save to Files."
+          onOpenFiles={(src) => onOpenMdFiles(src)}
+          extraAction={{
+            label: 'Save Latest (.md)',
+            disabled: cv.entries.length === 0,
+            onClick: () => {
+              const saved = saveClearVoiceTranscriptToMdNow()
+              if (saved) onOpenMdFiles('clearvoice', saved.id)
+            },
+          }}
+        />
         <Button
           variant={cv.saveOnExit ? 'secondary' : 'ghost'}
           size="default"
           className="w-full min-h-[48px]"
           onClick={() => toggleClearVoiceSaveOnExit()}
         >
-          Save on Exit: {cv.saveOnExit ? 'ON' : 'OFF'}
+          Also Save to Voice Notes on Exit: {cv.saveOnExit ? 'ON' : 'OFF'}
         </Button>
       </div>
 
@@ -1554,8 +1572,21 @@ function UnconfiguredHomeBanner({ onOpenSettings }: { onOpenSettings: () => void
 
 export function HubCustomizerCard() {
   const [tab, setTab] = useState<PhoneTab>('home')
+  const [mdFilter, setMdFilter] = useState<MdFileSource | 'all'>('all')
+  const [mdOpenFileId, setMdOpenFileId] = useState<string | null>(null)
   function openTab(next: PhoneTab) {
     setTab(next)
+    if (next === 'files') {
+      setMdFilter('all')
+      setMdOpenFileId(null)
+    }
+    try { window.scrollTo(0, 0) } catch {}
+  }
+
+  function openSavedMdFiles(src: MdFileSource | 'all' = 'all', fileId?: string) {
+    setMdFilter(src)
+    setMdOpenFileId(fileId ?? null)
+    setTab('files')
     try { window.scrollTo(0, 0) } catch {}
   }
 
@@ -1868,7 +1899,9 @@ export function HubCustomizerCard() {
                       ? 'Drive Nav'
                       : tab === 'notes'
                         ? 'Voice Notes'
-                        : tab === 'crypto'
+                        : tab === 'files'
+                          ? 'Saved Files (.md)'
+                          : tab === 'crypto'
                           ? 'Crypto'
                           : tab === 'settings'
                             ? 'Settings'
@@ -1918,6 +1951,12 @@ export function HubCustomizerCard() {
                 desc: 'Hands-free voice capture & saved notes',
               },
               {
+                id: 'files' as PhoneTab,
+                title: 'Saved Files (.md)',
+                desc: 'Open, copy, share, AirDrop, or delete saved Markdown files',
+                extra: <HomeSavedFilesBadge />,
+              },
+              {
                 id: 'crypto' as PhoneTab,
                 title: 'Crypto',
                 desc: 'Portfolio holdings, spot tracker & custom coins',
@@ -1957,7 +1996,7 @@ export function HubCustomizerCard() {
       )}
 
       {/* TAB: CLEAR VOICE */}
-      {tab === 'clearvoice' && <ClearVoiceFullScreen />}
+      {tab === 'clearvoice' && <ClearVoiceFullScreen onOpenMdFiles={openSavedMdFiles} />}
 
       {/* TAB: WIDGETS (Top Pull-Down Widgets ONLY) */}
       {tab === 'widgets' && (
@@ -2050,6 +2089,7 @@ export function HubCustomizerCard() {
         <AiAssistantCard
           enabledOnGlasses={!prefs.hiddenModules.includes('grok')}
           onToggleGlasses={() => toggleModule('grok')}
+          onOpenMdFiles={openSavedMdFiles}
         />
       )}
 
@@ -2102,6 +2142,20 @@ export function HubCustomizerCard() {
             </div>
           </div>
 
+          <MdAutoSaveBar
+            source="copilot"
+            description="Automatically saves finished translation conversations as .md files when you tap ✕ to stop."
+            onOpenFiles={(src) => openSavedMdFiles(src)}
+            extraAction={{
+              label: 'Save Log (.md)',
+              disabled: getCopilotConversationState().entries.length === 0,
+              onClick: () => {
+                const saved = saveCopilotConversationToMdNow()
+                if (saved) openSavedMdFiles('copilot', saved.id)
+              },
+            }}
+          />
+
           <CopilotPhoneScreen />
         </div>
       )}
@@ -2133,6 +2187,15 @@ export function HubCustomizerCard() {
         <VoiceNotesCard
           enabledOnGlasses={!prefs.hiddenModules.includes('notes')}
           onToggleGlasses={() => toggleModule('notes')}
+          onOpenMdFiles={openSavedMdFiles}
+        />
+      )}
+
+      {/* TAB: SAVED .MD FILES */}
+      {tab === 'files' && (
+        <SavedMdFilesCard
+          initialFilter={mdFilter}
+          initialOpenFileId={mdOpenFileId}
         />
       )}
 

@@ -1,3 +1,4 @@
+import { isMdAutoSaveEnabled, saveCopilotLogAsMd, type SavedMdFile } from './mdFilesClient'
 import { setClearVoiceAudioTap } from './audio'
 import { isClearVoiceActive, stopClearVoice } from './clearVoiceClient'
 import { getHubPrefs } from './hubConfig'
@@ -544,8 +545,23 @@ export async function startCopilotConversation(lang?: CopilotLang): Promise<bool
   return ok
 }
 
+export function saveCopilotConversationToMdNow(): SavedMdFile | null {
+  if (state.entries.length === 0) return null
+  return saveCopilotLogAsMd({
+    lang: state.lang,
+    entries: state.entries.map((e) => ({
+      speaker: e.speaker,
+      english: e.english,
+      target: e.target,
+    })),
+  })
+}
+
 export async function stopCopilotConversation(): Promise<void> {
   if (!state.active) return
+  if (isMdAutoSaveEnabled('copilot') && state.entries.length > 0) {
+    saveCopilotConversationToMdNow()
+  }
   sessionEpoch++
   stopCopilotSpeech()
   closeSonioxSocket()

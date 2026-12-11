@@ -1,3 +1,4 @@
+import { isMdAutoSaveEnabled, saveNoteAsMd } from './mdFilesClient'
 import { readPersistedSync, writePersisted, registerPersistedKey } from './persistStorage'
 import { store } from './store'
 import { getHubPrefs } from './hubConfig'
@@ -452,6 +453,9 @@ export async function createNoteItem(
           const n = data.note as NoteItem
           cachedNotes = [n, ...cachedNotes.filter((x) => x.id !== n.id)]
           saveLocalNotes(cachedNotes)
+          if (isMdAutoSaveEnabled('notes')) {
+            saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
+          }
           notify()
           return n
         }
@@ -477,6 +481,9 @@ export async function createNoteItem(
       body: cleanBody,
     },
   ])
+  if (isMdAutoSaveEnabled('notes')) {
+    saveNoteAsMd({ id: localNote.id, subject: localNote.subject, body: localNote.body, ts: localNote.ts })
+  }
   notify()
   return localNote
 }

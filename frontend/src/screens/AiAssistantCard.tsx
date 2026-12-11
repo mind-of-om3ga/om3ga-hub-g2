@@ -23,12 +23,17 @@ const SLOT_PROVIDER_OPTS: SelectOption[] = [
   { value: 'custom', label: 'Custom / Local (OpenAI-Compatible)' },
 ]
 
+import { ensureAiSessionMdFile, shareMdFile, type MdFileSource } from '../mdFilesClient'
+import { MdAutoSaveBar } from './SavedMdFilesCard'
+
 export function AiAssistantCard({
   enabledOnGlasses,
   onToggleGlasses,
+  onOpenMdFiles,
 }: {
   enabledOnGlasses: boolean
   onToggleGlasses: () => void
+  onOpenMdFiles?: (src: MdFileSource, fileId?: string) => void
 }) {
   const [slots, setSlots] = useState<AiChatSlot[]>(getAiChatSlots)
   const [sessions, setSessions] = useState(getGrokSessions)
@@ -97,6 +102,12 @@ export function AiAssistantCard({
           {enabledOnGlasses ? 'ON' : 'OFF'}
         </Button>
       </div>
+
+      <MdAutoSaveBar
+        source="ai"
+        description="Automatically saves every Grok, Gemini, ChatGPT, or Custom AI thread as a .md file you can open, copy, share, or save to Files."
+        onOpenFiles={onOpenMdFiles ? (src) => onOpenMdFiles(src) : undefined}
+      />
 
       <div className="text-xs text-text-dim px-1 leading-snug">
         Wire up to <strong>3 AI chats</strong>. Only the ones you wire show up inside <strong>AI Chat</strong> on your glasses by their real name (e.g. <strong>Grok</strong>, <strong>Gemini</strong>, <strong>ChatGPT</strong>). Say &quot;Hey Omega, open Grok&quot; or &quot;Ask Gemini …&quot;.
@@ -294,13 +305,26 @@ export function AiAssistantCard({
                     {s.model} · {s.turnCount} turn{s.turnCount === 1 ? '' : 's'}
                   </div>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void deleteGrokSession(s.id)}
-                >
-                  ✕
-                </Button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      const saved = ensureAiSessionMdFile(s)
+                      if (onOpenMdFiles) onOpenMdFiles('ai', saved.id)
+                      else void shareMdFile(saved)
+                    }}
+                  >
+                    Open .md
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void deleteGrokSession(s.id)}
+                  >
+                    ✕
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

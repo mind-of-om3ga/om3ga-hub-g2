@@ -104,7 +104,7 @@ Open **OM3GA HUB -> Settings -> Advanced Settings** to see both server slots:
 
 ## 3. Voice Commands ("Hey Omega" & Quick "Omega" Commands)
 
-1. Open **Settings** and confirm **"Hey Omega" Hands-Free Voice** is **ON**.
+1. Check the **`Verbal Commands: On / Off`** pill in the top status strip (green = **On**, red = **Off**) — tap it anytime to jump straight to **"Hey Omega" Hands-Free Voice** in **Settings**.
    * *Success:* Status badge shows **`● G2 MIC LIVE`** and **`Last heard:`** updates when you speak.
 2. **Quick "Omega" Commands (OFF by default):**
    * **OFF:** Always say **`"Hey Omega"`** (waits with `[I'm listening]`) or **`"Hey Omega, <command>"`**.
@@ -112,7 +112,7 @@ Open **OM3GA HUB -> Settings -> Advanced Settings** to see both server slots:
    * Turning the master **"Hey Omega"** toggle **OFF** turns Quick Commands OFF too.
 
 ### Complete Voice Command Reference
-* **Navigation & Screens:** `Go home`, `Open hub / dashboard`, `Open widgets` / `Close widgets`, `List all voice commands`, `Cancel / Never mind`
+* **Navigation & Screens:** `Go home`, `Open hub / dashboard`, `Exit / Exit Omega Hub` (return to Even Realities), `Open widgets` / `Close widgets`, `List all voice commands`, `Cancel / Never mind`
 * **Display & Brightness:** `Display off` / `Display on`, `Dim display` / `Brighten display` (1 step), `Dim to level 1` through `Brighten to level 5` (direct jump)
 * **Clear Voice & Movie Mode:** `Start Clear Voice`, `Start Movie Mode`, `Pause` / `Resume`, `Stop Clear Voice`
 * **Language Co-Pilot:** `Open Language Co-Pilot`, `Start Copilot conversation mode`, `Stop Copilot conversation mode`, `Translate [to Spanish/Russian/Mandarin] <phrase>`
@@ -133,7 +133,8 @@ Open **OM3GA HUB -> Clear Voice** on your phone. **Clear Voice** and **Movie Mod
   * *Success:* Movie Mode card displays **`● Movie Mode Live (CC)`** while the Clear Voice card remains **`Clear Voice Stopped`**.
 * **Dim Own Voice & Brightness Level 1 Rule:** If brightness will not drop to Level 1 (20%), turn **Dim Own Voice** **OFF** (or use **Movie Mode**) — Level 1 is reserved as the dimmed own-voice color while Dim Own Voice is active.
 * **Your Voice Profile (Voiceprint):** Optional enrollment (5 short voice samples) so Clear Voice recognizes your voice accurately for own-voice dimming/filtering. Requires one-time biometric consent in Hosted mode.
-* **Clear View vs. Full Screen & Mic Gate:** Clear View keeps upper lenses open (4 bottom rows); Full Screen uses 8 rows. Adjust **Mic Gate** (`Quiet` / `Normal` / `Loud`) to match room noise.
+* **ClearView Toggle:** Located directly on the main **Clear Voice** card below **Start Clear Voice**. Keeps live captions on the lower half of your lenses so you can see the speaker's eyes clearly.
+* **Mic Gate & Auto-Save `.md`:** Adjust **Mic Gate** (`Quiet` / `Normal` / `Loud`) to match room noise, and turn on **Auto-Save `.md` Files** (or tap **Save Latest (`.md`)**) under **Transcript Options** to save transcripts directly to **Saved Files (`.md`)**.
 
 ---
 
@@ -142,9 +143,9 @@ Open **OM3GA HUB -> Clear Voice** on your phone. **Clear Voice** and **Movie Mod
 Open **OM3GA HUB -> Language Co-Pilot**:
 
 1. Toggle **Show Language Co-Pilot on Glasses** **ON** and enable the languages you want (**Spanish**, **Russian**, **Mandarin**).
-2. **Conversation Mode (`Me / Them`):** Pick the target language and tap **Start**. Your glasses show live two-way translations while your phone stays on the Language Co-Pilot screen.
-   * **Speak Aloud (Speaker):** Plays translated replies out of your phone speaker (or AirPods/Bluetooth).
-   * **Show on Phone:** Keeps the latest translated phrase large and readable on your phone screen so you can show it to someone.
+2. **Conversation Mode (`Me / Them`):** Pick the target language and tap **▶ Start Conversation**. Your phone automatically opens a **full-screen multi-sentence translation view** so the other person can read flowing sentences at their own pace without lines disappearing, while your glasses show live two-way translations.
+   * **Controls in Full-Screen View:** **Flip 180°** (hand-off across a table), **Speaker ON/OFF** (plays audio through phone speaker or AirPods/Bluetooth), smart auto-scroll with **`↓ Latest`**, and top-right **`✕`** to stop and return to the app.
+   * **Auto-Save `.md`:** Turn on **Auto-Save `.md` Files** on the Language Co-Pilot screen to automatically save the full bilingual transcript to **Saved Files (`.md`)** whenever you tap **`✕`**.
 3. **Quick Type Translator (Manual):** Type any English phrase at the bottom and tap **Send** to translate immediately without speaking.
 
 ---
@@ -195,12 +196,21 @@ Open **OM3GA HUB -> Advanced App Configuration -> Calendar**:
 
 ---
 
-## 9. Voice Notes & Markdown Sync
+## 9. Voice Notes, Saved Files (.md) & Markdown Sync
 
 ### Voice Notes (Works Offline & Online)
-* Open **OM3GA HUB -> Voice Notes** (or say `"Hey Omega, open notes"`). Add notes by voice on your glasses or type them in the phone card. Tap **`↻ Refresh`** to sync.
+* Open **OM3GA HUB -> Voice Notes** (or say `"Hey Omega, open notes"`). Add notes by voice on your glasses or type them in the phone card. Tap **`↻ Refresh`** to sync, or tap **Share `.md`** / **Copy** on any note directly.
 
-### Markdown Sync (Obsidian / Local Folder — Requires Slot 2 or Self-Hosted Server)
+### Saved Files (.md) on Your Phone (Works Standalone — No PC Required)
+* Open **OM3GA HUB -> Saved Files (`.md`)** from the main app grid to view, copy, share, or delete saved Markdown files stored right on your phone.
+* **Per-App Auto-Save Toggles:** Enable **Auto-Save `.md` Files** individually for **Clear Voice**, **Voice Notes**, **AI Chat** (Grok, Gemini, ChatGPT, Custom), and **Language Co-Pilot** (toggleable inside each app or all together at the top of **Saved Files (`.md`)**).
+* **Open, Copy, Share, AirDrop, Save to Files & Delete:** Tap any saved `.md` file to read the full Markdown content, then tap:
+  * **Share / Save to Files:** Opens your phone's native Share Sheet so you can **Save to Files**, **AirDrop**, **Text**, or **Email** the `.md` file directly.
+  * **Copy Text:** Copies the entire Markdown file to your clipboard in one tap.
+  * **Download `.md`:** Triggers a direct browser `.md` download where supported.
+  * **Delete File:** Removes the file from your phone immediately.
+
+### Markdown Folder Sync (Obsidian / PC Folder — Requires Slot 2 or Self-Hosted Server)
 * Automatically exports Voice Notes and AI Chat sessions as clean `.md` Markdown files on your computer.
 * **Recommended Setup (No File Editing Required):** Once **Slot 2** (Section 11) is connected, open **OM3GA HUB -> Advanced App Configuration -> Markdown Sync**, enter your folder path (default `~/OM3GA-Markdown`, or your Obsidian vault folder), and toggle sync **ON**.
 * *(Under the hood, the server saves this to `~/.cc-g2/markdown-sync.json` with `{"enabled": true, "exportDir": "~/OM3GA-Markdown"}`.)*

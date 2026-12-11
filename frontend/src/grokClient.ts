@@ -1,3 +1,4 @@
+import { isMdAutoSaveEnabled, appendAiChatTurnAsMd } from './mdFilesClient'
 import { readPersistedSync, writePersisted, registerPersistedKey } from './persistStorage'
 import { store } from './store'
 import { shouldUsePhoneAi, markPcReachable } from './offlineEngine'
@@ -632,6 +633,16 @@ export async function askGrok(
         ...cachedSessions.filter((s) => s.id !== updated.id),
       ]
       saveCached(cachedSessions)
+      if (isMdAutoSaveEnabled('ai')) {
+        appendAiChatTurnAsMd({
+          sessionId: updated.id,
+          title: updated.title,
+          providerLabel: updated.providerLabel || providerLabel,
+          model: updated.model,
+          prompt: clean,
+          reply: updated.lastReply || '',
+        })
+      }
       activeSessionId = updated.id
       transientErrorPages = null
       grokCursor = 0

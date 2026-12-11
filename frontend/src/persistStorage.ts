@@ -6,7 +6,7 @@ type HydrateCallback = (raw: string) => void
 const cache = new Map<string, string>()
 const watchers = new Map<string, Set<HydrateCallback>>()
 const dirtyKeys = new Set<string>()
-const LOCAL_ONLY_KEYS = new Set<string>(['om3ga_portfolio_api_creds_v1'])
+const LOCAL_ONLY_KEYS = new Set<string>(['om3ga_portfolio_api_creds_v1', 'om3ga_saved_md_files_v1'])
 let serverHydrated = false
 let started = false
 

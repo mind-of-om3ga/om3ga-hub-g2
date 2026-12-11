@@ -8,13 +8,17 @@ import {
   startNotesPolling,
   type NoteItem,
 } from '../hubExtrasClient'
+import { saveNoteAsMd, shareMdFile, copyMdText, type MdFileSource } from '../mdFilesClient'
+import { MdAutoSaveBar } from './SavedMdFilesCard'
 
 export function VoiceNotesCard({
   enabledOnGlasses,
   onToggleGlasses,
+  onOpenMdFiles,
 }: {
   enabledOnGlasses: boolean
   onToggleGlasses: () => void
+  onOpenMdFiles?: (src: MdFileSource, fileId?: string) => void
 }) {
   const [notes, setNotes] = useState<NoteItem[]>(getCachedNotes)
   const [subject, setSubject] = useState('')
@@ -85,6 +89,12 @@ export function VoiceNotesCard({
         </Button>
       </div>
 
+      <MdAutoSaveBar
+        source="notes"
+        description="Automatically saves new voice or typed notes as .md files you can open, copy, share, or save to Files."
+        onOpenFiles={onOpenMdFiles ? (src) => onOpenMdFiles(src) : undefined}
+      />
+
       <form onSubmit={(e) => void handleAdd(e)} className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
         <div className="text-normal-subtitle">Add Note</div>
         <input
@@ -131,9 +141,33 @@ export function VoiceNotesCard({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-bold truncate">{n.subject || 'Note'}</div>
-                  <Button variant="ghost" size="sm" onClick={() => void handleDelete(n.id)}>
-                    ✕
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
+                        void shareMdFile(saved)
+                      }}
+                    >
+                      Share .md
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
+                        void copyMdText(saved.content)
+                        setRefreshMsg('Copied note Markdown')
+                        setTimeout(() => setRefreshMsg(null), 2200)
+                      }}
+                    >
+                      Copy
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => void handleDelete(n.id)}>
+                      ✕
+                    </Button>
+                  </div>
                 </div>
                 <div className="text-xs text-text-dim whitespace-pre-wrap leading-snug">
                   {n.body}

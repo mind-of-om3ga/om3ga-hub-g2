@@ -1,3 +1,4 @@
+import { isMdAutoSaveEnabled, saveClearVoiceTranscriptAsMd, type SavedMdFile } from './mdFilesClient'
 import {
   transcribeClearVoiceAudio,
   getLastClearVoiceEngine,
@@ -602,6 +603,13 @@ export function clampClearVoiceScroll(maxOffset: number): number {
   return clamped
 }
 
+export function saveClearVoiceTranscriptToMdNow(): SavedMdFile | null {
+  if (entries.length === 0) return null
+  const saved = saveClearVoiceTranscriptAsMd(entries.map((e) => e.text))
+  if (saved) flashClearVoiceStatus('[✓ Saved .md file]', 2000)
+  return saved
+}
+
 export async function saveClearVoiceToNotes(): Promise<void> {
   if (entries.length === 0) {
     flashClearVoiceStatus('Nothing to save yet', 1600)
@@ -1081,9 +1089,15 @@ export async function startMovieMode(): Promise<void> {
 export async function stopClearVoice(): Promise<void> {
   if (!active) return
   const wasMovie = movieMode
-  if (!wasMovie && settings.saveOnExit && entries.length > 0 && !savedThisSession) {
-    savedThisSession = true
-    void saveClearVoiceToNotes()
+  if (!wasMovie && entries.length > 0 && !savedThisSession) {
+    if (settings.saveOnExit) {
+      savedThisSession = true
+      void saveClearVoiceToNotes()
+    }
+    if (isMdAutoSaveEnabled('clearvoice')) {
+      savedThisSession = true
+      saveClearVoiceTranscriptAsMd(entries.map((e) => e.text))
+    }
   }
   active = false
   movieMode = false
