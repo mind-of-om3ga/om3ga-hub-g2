@@ -584,9 +584,18 @@ const OM3GA_READABLE_CSS = `
 .om3ga-large-ui .text-text-dim {
   opacity: 0.92;
 }
-.om3ga-large-ui button {
+.om3ga-large-ui button:not([role="switch"]):not(.om3ga-pill-btn) {
   min-height: 44px;
   font-size: 15px !important;
+}
+.om3ga-large-ui button[role="switch"] {
+  min-height: 0 !important;
+  padding: 0 !important;
+}
+.om3ga-large-ui button.om3ga-pill-btn {
+  min-height: 26px !important;
+  font-size: 12px !important;
+  line-height: 1.2 !important;
 }
 `
 
@@ -1851,14 +1860,14 @@ export function HubCustomizerCard() {
       </button>
 
       {/* Live Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5 min-h-[44px]">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1.5 rounded-xl border border-black/15 bg-black/5 px-3 py-2 min-h-[42px]">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Badge>{online ? '● Online' : '○ Offline'}</Badge>
           {batPill && <Badge>{batPill}</Badge>}
           <button
             type="button"
             onClick={() => openVoiceCommandsSection()}
-            className="inline-flex items-center gap-1 rounded-full border border-black/15 bg-white/75 hover:bg-white active:bg-black/10 px-2.5 py-0.5 text-[12px] font-semibold text-text whitespace-nowrap transition-colors"
+            className="om3ga-pill-btn inline-flex items-center gap-1 rounded-full border border-black/15 bg-white/75 hover:bg-white active:bg-black/10 px-2 py-0.5 text-[12px] font-semibold text-text whitespace-nowrap transition-colors"
             title="Tap to view or change Verbal Commands in Settings"
           >
             <span>Verbal Commands:</span>
@@ -1870,7 +1879,7 @@ export function HubCustomizerCard() {
             </span>
           </button>
         </div>
-        <span className="text-[14px] font-mono font-semibold text-text-dim shrink-0">
+        <span className="text-[12px] font-mono font-semibold text-text-dim shrink-0">
           v{OM3GA_CONFIG.version}
         </span>
       </div>
