@@ -21,7 +21,7 @@ import {
   type HubCategoryId, type HubModuleId, type ShadeWidgetId, type HomeFavoriteId,
 } from '../../hubConfig'
 import {
-  getCachedSms, getCachedCalls, isVerifiedContactRecord, normPhoneClient,
+  getCachedSms, getCachedCalls, isVerifiedContactRecord, normPhoneClient, isGroupChatAddress,
   setActiveSmsRecipient, type SmsItem, type CallItem,
   getLiveCallAlert,
   moveLiveCallOption,
@@ -31,7 +31,7 @@ import {
 import {
   getNavHubMenuLabel, isNavActive, isNavBusy, getNavError, getSavedNavPlaces,
   getRecentNavDests, getActiveNavRoute, formatNavDistance, formatNavSpeed,
-  formatNavRemainingShort, formatNavEta, consumePendingGlassesAutoOpen,
+  formatNavRemainingShort, formatNavEta, consumePendingGlassesAutoOpen, subscribeDriveNav,
   startDriveNavigation, stopDriveNavigation, recalculateActiveRoute,
 } from '../../driveNavClient'
 import {
@@ -179,8 +179,10 @@ function moveWithAccel(
 }
 
 interface SmsThread {
+  id: string
   contact: string
   replyAddress: string
+  isGroup: boolean
   messages: SmsItem[]
   latest: SmsItem
 }
@@ -189,23 +191,47 @@ function buildThreads(): SmsThread[] {
   const all = getCachedSms()
   const map = new Map<
     string,
-    { contact: string; replyAddress: string; msgs: SmsItem[] }
+    { id: string; contact: string; replyAddress: string; isGroup: boolean; msgs: SmsItem[] }
   >()
   for (const m of all) {
     const rawSender = (m.sender || '').trim()
-    const rawAddr = (m.address || rawSender).trim()
+    const isGroup = Boolean(m.isGroup || isGroupChatAddress(m.chatGuid) || isGroupChatAddress(m.address))
+    const rawAddr = isGroup
+      ? (m.chatGuid || m.address || rawSender).trim()
+      : (m.address || rawSender).trim()
     if (!isVerifiedContactRecord(rawSender, rawAddr, m.isContact)) continue
+    if (isGroup) {
+      const guid = (m.chatGuid || m.address || rawSender).trim()
+      const groupKey = `grp:${guid}`
+      const label = rawSender.startsWith('GRP:') ? rawSender : `GRP: ${rawSender}`
+      const existing = map.get(groupKey)
+      if (existing) {
+        existing.msgs.push(m)
+        if (label) existing.contact = label
+      } else {
+        map.set(groupKey, {
+          id: groupKey,
+          contact: label,
+          replyAddress: guid,
+          isGroup: true,
+          msgs: [m],
+        })
+      }
+      continue
+    }
     const norm = normPhoneClient(rawAddr) || normPhoneClient(rawSender)
-    const groupKey = norm || rawSender.toLowerCase()
+    const groupKey = `dm:${norm || rawSender.toLowerCase()}`
     const existing = map.get(groupKey)
     if (existing) {
       existing.msgs.push(m)
       if (rawSender && /[a-zA-Z]/.test(rawSender)) existing.contact = rawSender
-      if (m.address && m.address.trim()) existing.replyAddress = m.address.trim()
+      if (m.address && m.address.trim() && !isGroupChatAddress(m.address)) existing.replyAddress = m.address.trim()
     } else {
       map.set(groupKey, {
+        id: groupKey,
         contact: rawSender,
         replyAddress: norm ? `+1${norm}` : rawAddr,
+        isGroup: false,
         msgs: [m],
       })
     }
@@ -214,8 +240,10 @@ function buildThreads(): SmsThread[] {
   for (const entry of map.values()) {
     const sorted = [...entry.msgs].sort((a, b) => a.ts - b.ts).slice(-50)
     threads.push({
+      id: entry.id,
       contact: entry.contact,
       replyAddress: entry.replyAddress,
+      isGroup: entry.isGroup,
       messages: sorted,
       latest: sorted[sorted.length - 1]!,
     })
@@ -439,6 +467,19 @@ function formatCategoryRootLabel(catId: HubCategoryId, title: string): string {
   return title
 }
 
+function isSubAppInCategory(modId: HubModuleId): boolean {
+  if (launchedFromHome) return false
+  const prefs = getHubPrefs()
+  if (prefs.hubLayout !== 'categorized' || !activeCategory) return false
+  const members = getVisibleCategoryMembers(activeCategory)
+  return members.length > 1 && members.includes(modId)
+}
+
+function moduleBackLabel(modId: HubModuleId): string {
+  if (launchedFromHome || isSubAppInCategory(modId)) return '‹ BACK'
+  return '‹ BACK TO OM3GA HUB'
+}
+
 function returnFromModule(modId: HubModuleId): { view: HubView; index: number } {
   if (launchedFromHome) {
     launchedFromHome = false
@@ -618,7 +659,8 @@ function renderNotesList(notes: NoteItem[], highlightedIndex: number) {
     if (itemIdx >= totalItems) break
     const isSel = itemIdx === idx
     if (itemIdx === 0) {
-      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('notes')
+      lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else if (itemIdx === 1) {
       lines.push(line(isSel ? '[+ NEW VOICE NOTE]' : ' + NEW VOICE NOTE'))
     } else {
@@ -665,11 +707,11 @@ function renderHostedUnlinkedView(modId: HostedUnlinkedModuleId) {
   const hdr = fitHeader(`◆ ${info.glassesHeader} · ${g.glassesTag}`, headerStatus())
   const lines = [
     line(hdr),
-    line('[‹ BACK TO OM3GA HUB]'),
+    line(`[${moduleBackLabel(modId)}]`),
     ...info.glassesBody.map((txt) => line(txt)),
     line('  ─────────────────────────────'),
     ...g.glassesFooterLines.map((txt) => line(txt)),
-    line('tap: back to OM3GA Hub', 'meta'),
+    line(isSubAppInCategory(modId) || launchedFromHome ? 'tap: back' : 'tap: back to OM3GA Hub', 'meta'),
   ]
   return { lines }
 }
@@ -687,7 +729,8 @@ function renderTerminalsList(snapshot: AppSnapshot, highlightedIndex: number) {
     if (itemIdx >= totalItems) break
     const isSel = itemIdx === idx
     if (itemIdx === 0) {
-      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('terminals')
+      lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else {
       const s = sessions.at(itemIdx - 1)!
       const dot = s.busy ? '◐' : '●'
@@ -823,11 +866,15 @@ function renderSmsThreads(threads: SmsThread[], highlightedIndex: number) {
     if (itemIdx >= totalItems) break
     const isSel = itemIdx === idx
     if (itemIdx === 0) {
-      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('messages')
+      lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else {
       const t = threads.at(itemIdx - 1)!
-      const prefix =
-        t.latest.direction === 'out' ? `${t.contact} (You): ` : `${t.contact}: `
+      const who =
+        t.latest.direction === 'out'
+          ? 'You'
+          : (t.isGroup && t.latest.fromName ? t.latest.fromName : '')
+      const prefix = who ? `${t.contact} (${who}): ` : `${t.contact}: `
       const label = truncate(prefix + t.latest.body, isSel ? 39 : 41)
       lines.push(line(isSel ? `[${label}]` : ` ${label}`))
     }
@@ -850,7 +897,10 @@ function renderConversationThread(thread: SmsThread, errMsg?: string | null) {
 
   const allWrapped: string[] = []
   for (const m of thread.messages) {
-    const pfx = m.direction === 'out' ? 'YOU: ' : '│ '
+    const pfx =
+      m.direction === 'out'
+        ? 'YOU: '
+        : (thread.isGroup && m.fromName ? `│ ${m.fromName}: ` : '│ ')
     allWrapped.push(...wrapText(m.body, FULL_COLS, pfx))
   }
   const VISIBLE = 7
@@ -917,7 +967,8 @@ function renderCallsList(calls: CallItem[], highlightedIndex: number) {
     if (itemIdx >= totalItems) break
     const isSel = itemIdx === idx
     if (itemIdx === 0) {
-      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('calls')
+      lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else {
       const c = calls.at(itemIdx - 1)!
       const tag = c.status ? ` (${c.status})` : ''
@@ -1609,6 +1660,17 @@ function renderHomeClockTile(
   }
 }
 
+subscribeDriveNav(() => {
+  if (consumePendingGlassesAutoOpen()) {
+    setDisplayOff(false)
+    if (isClearVoiceActive()) void stopClearVoice()
+    shadeOpen = false
+    shadeTabArmed = false
+    activeCategory = null
+    currentView = 'nav'
+  }
+})
+
 function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
   if (consumePendingGlassesAutoOpen()) {
     setDisplayOff(false)
@@ -2053,15 +2115,16 @@ function renderO3View() {
 
   const pNum = pageIdx + 1
   let footer = ''
+  const o3BackTxt = isSubAppInCategory('o3') || launchedFromHome ? 'back' : 'exit to hub'
   if (busy) {
     footer = onBack
-      ? '[← 2tap: exit to hub] · swipe up: wait'
+      ? `[← 2tap: ${o3BackTxt}] · swipe up: wait`
       : '◐ Waiting on O3… · swipe dn: exit'
   } else if (onBack) {
     footer =
       turn && pageCount > 1
-        ? '[← 2tap: exit to hub] · swipe up: p.' + String(pageCount)
-        : '[← 2tap: exit to hub] · swipe up: speak'
+        ? `[← 2tap: ${o3BackTxt}] · swipe up: p.` + String(pageCount)
+        : `[← 2tap: ${o3BackTxt}] · swipe up: speak`
   } else if (!turn || pageCount <= 1) {
     footer = '[● 2tap: speak] · swipe dn: exit'
   } else if (pNum === 1) {
@@ -2089,7 +2152,8 @@ function renderAiProviderPicker(highlightedIndex: number) {
   for (let i = 0; i < totalItems; i++) {
     const isSel = i === idx
     if (i === 0) {
-      lines.push(line(isSel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('grok')
+      lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else {
       const slot = wired[i - 1]!
       const name = getAiSlotDisplayName(slot).toUpperCase()
@@ -2118,7 +2182,7 @@ function renderGrokSessionsList(
   const VISIBLE_ROWS = 8
   const startRow = idx >= VISIBLE_ROWS ? idx - VISIBLE_ROWS + 1 : 0
   const hdr = fitHeader(`◆ ${provUpper} (${sessions.length})`, headerStatus())
-  const backLbl = wired.length > 1 ? '‹ BACK TO AI CHAT' : '‹ BACK TO OM3GA HUB'
+  const backLbl = wired.length > 1 ? '‹ BACK TO AI CHAT' : moduleBackLabel('grok')
   const lines = [line(hdr)]
   for (let r = 0; r < VISIBLE_ROWS; r++) {
     const itemIdx = startRow + r
@@ -2282,7 +2346,8 @@ function renderEmailView(highlightedIndex: number) {
   for (let i = 0; i < Math.min(8, total); i++) {
     const sel = i === idx
     if (i === 0) {
-      lines.push(line(sel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
+      const b = moduleBackLabel('email')
+      lines.push(line(sel ? `[${b}]` : ` ${b}`))
     } else {
       const a = accts[i - 1]!
       const lbl = truncate(`● ${a.email || a.label}`, sel ? 39 : 41)
@@ -2549,7 +2614,7 @@ function renderCalendarView(highlightedIndex: number) {
   for (let i = startRow; i < endRow; i++) {
     const isSel = i === idx
     let txt = ''
-    if (i === 0) txt = '‹ BACK TO OM3GA HUB'
+    if (i === 0) txt = moduleBackLabel('calendar')
     else if (i === 1) txt = formatRangeSelectorRow()
     else if (i === 2) txt = '+ ADD EVENT BY VOICE'
     else {
@@ -2818,7 +2883,7 @@ function renderMainScreenInner(snapshot: AppSnapshot, nav: { highlightedIndex: n
     if (currentView === 'messages') {
       const threads = buildThreads()
       if (activeThreadContact) {
-        const thread = threads.find((t) => t.contact === activeThreadContact)
+        const thread = threads.find((t) => t.id === activeThreadContact || t.contact === activeThreadContact)
         if (thread) return renderConversationThread(thread, snapshot.error)
         activeThreadContact = null
       }
@@ -4071,7 +4136,7 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       const threads = buildThreads()
       const totalItems = threads.length + 1
       if (activeThreadContact) {
-        const thread = threads.find((t) => t.contact === activeThreadContact)
+        const thread = threads.find((t) => t.id === activeThreadContact || t.contact === activeThreadContact)
         if (action.type === 'HIGHLIGHT_MOVE') {
           threadErrDismissed = true
           const dir = applyScrollDirection(action.direction)
@@ -4137,7 +4202,7 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         }
         const picked = threads.at(nav.highlightedIndex - 1)
         if (picked) {
-          activeThreadContact = picked.contact
+          activeThreadContact = picked.id
           threadReplyArmed = true
           threadScrollOffset = 0
           return { ...nav, highlightedIndex: 1 }

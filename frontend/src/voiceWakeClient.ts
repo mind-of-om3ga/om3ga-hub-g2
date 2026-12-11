@@ -146,9 +146,9 @@ const RING_LEN = TARGET_SR * RING_SECONDS
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SR * 0.25)
 const OVERLAP_SAMPLES = Math.round(TARGET_SR * 0.45)
 const MIN_UTTERANCE_SAMPLES = Math.round(TARGET_SR * 0.28)
-const MAX_WAKE_SAMPLES = Math.round(TARGET_SR * 3.0)
+const MAX_WAKE_SAMPLES = Math.round(TARGET_SR * 2.2)
 const MAX_DICTATE_SAMPLES = Math.round(TARGET_SR * 9.5)
-const SILENCE_WAKE_MS = 260
+const SILENCE_WAKE_MS = 180
 const SILENCE_CONFIRM_MS = 450
 const SILENCE_DICTATE_MS = 900
 const ARMED_WINDOW_MS = 60000
@@ -541,11 +541,11 @@ function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
 }
 
 const WAKE_WORD_RE =
-  /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
+  /(?:^|[\s,.:;"'“”‘’!?-])(?:hey|hi|ok|okay|yo|ay)[\s,.:;-]+(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega|a\s*mega|amiga|mega)\b[\s,.:;!?-]*(.*)$/i
 const QUICK_OMEGA_WAKE_RE =
-  /^[\s,.:;"'“”‘’-]*(?:(?:uh|um|oh|so|well)[\s,.:;-]+)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
+  /(?:^|[\s,.:;"'“”‘’!?-])(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega)\b[\s,.:;!?-]*(.*)$/i
 const LOOSE_ARMED_STRIP_RE =
-  /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo)[\s,.:;]*)?(?:om3ga|omega|oh?\s*mega)\b[\s,.:;-]*(.*)$/i
+  /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo|ay)[\s,.:;]*)?(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega|a\s*mega|amiga)\b[\s,.:;-]*(.*)$/i
 
 function selectLanguage(target: CopilotLang): void {
   for (let i = 0; i < 4; i++) {
@@ -1239,6 +1239,10 @@ function onG2PcmChunk(u8: Uint8Array): void {
   }
   const sampleCount = Math.floor(u8.byteLength / 2)
   if (sampleCount <= 0) return
+  if (micError) {
+    micError = ''
+    emit()
+  }
 
   const dv = new DataView(u8.buffer, u8.byteOffset, sampleCount * 2)
   let sumSq = 0

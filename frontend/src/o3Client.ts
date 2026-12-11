@@ -149,7 +149,7 @@ export async function askO3(
   const { baseUrl, token } = creds()
   if (getConnMode() === 'phone' || !baseUrl) {
     const msg =
-      'O3 runs on your Bizon over Tailscale. Switch MODE from ' +
+      'O3 runs on your Personal Companion Bridge server. Switch MODE from ' +
       'OFFLINE PHONE to AUTO and verify Tailscale is connected.'
     const offlineTurn: O3Turn = {
       ok: false,
@@ -158,7 +158,7 @@ export async function askO3(
       prompt: clean,
       reply: msg,
       pages: [[
-        'O3 runs on your Bizon over Tailscale.',
+        'O3 runs on your Personal Companion Bridge server.',
         'Switch MODE to AUTO and check Tailscale.',
       ]],
       pageCount: 1,

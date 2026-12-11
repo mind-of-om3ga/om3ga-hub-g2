@@ -1751,7 +1751,7 @@ export function HubCustomizerCard() {
       {/* HOME: Clean Card Grid (Apps + Widgets + 3-Tier Settings) */}
       {tab === 'home' && (
         <div className="space-y-3">
-          <UnconfiguredHomeBanner onOpenSettings={() => openTab('advanced')} />
+          <UnconfiguredHomeBanner onOpenSettings={() => openMasterReadmeSection()} />
           <HomeBrightnessBar />
           {(
             [
@@ -2353,7 +2353,7 @@ export function HubCustomizerCard() {
               <div>
                 <div className="text-normal-subtitle">Glasses Menu Order</div>
                 <div className="text-[11px] text-text-dim">
-                  Reorder apps shown on your glasses (advanced apps appear here once enabled)
+                  Reorder or toggle apps shown on your glasses (Communications start OFF until you turn them on)
                 </div>
               </div>
               <Button variant="ghost" size="sm" onClick={() => resetHubPrefs()}>
@@ -2366,8 +2366,9 @@ export function HubCustomizerCard() {
                 const visibleMenuIds = prefs.moduleOrder.filter((id) => {
                   if (prefs.hubLayout !== 'flat' && id === 'status') return false
                   const isEveryday = EVERYDAY_MENU_MODULES.includes(id)
+                  const isComms = id === 'messages' || id === 'calls' || id === 'email'
                   const isEnabled = !prefs.hiddenModules.includes(id)
-                  return isEveryday || isEnabled
+                  return isEveryday || isComms || isEnabled
                 })
                 return visibleMenuIds.map((id, idx) => {
                   const meta = ALL_HUB_MODULES.find((m) => m.id === id)!
@@ -2460,7 +2461,7 @@ export function HubCustomizerCard() {
                   <>
                     <HostedModuleNotice
                       moduleId="terminals"
-                      onOpenSettings={() => openTab('advanced')}
+                      onOpenSettings={() => openMasterReadmeSection()}
                     />
                     <Divider />
                     <TerminalSessionsPanel />
@@ -2498,7 +2499,7 @@ export function HubCustomizerCard() {
                 {isOn && (
                   <HostedModuleNotice
                     moduleId="o3"
-                    onOpenSettings={() => openTab('advanced')}
+                    onOpenSettings={() => openMasterReadmeSection()}
                   />
                 )}
               </div>
@@ -2658,7 +2659,7 @@ export function HubCustomizerCard() {
                     {isOn && (
                       <HostedModuleNotice
                         moduleId={id}
-                        onOpenSettings={() => openTab('advanced')}
+                        onOpenSettings={() => openMasterReadmeSection()}
                       />
                     )}
                   </div>

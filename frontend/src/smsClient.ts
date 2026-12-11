@@ -5,6 +5,9 @@ export interface SmsItem {
   id: string
   sender: string
   address?: string
+  chatGuid?: string
+  isGroup?: boolean
+  fromName?: string
   body: string
   ts: number
   direction?: 'in' | 'out'
@@ -131,8 +134,13 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return h
 }
 
+export function isGroupChatAddress(raw?: string): boolean {
+  const v = (raw || '').trim()
+  return Boolean(v && (v.includes(';+;') || /^chat\d+/i.test(v)))
+}
+
 export function normPhoneClient(raw?: string): string {
-  if (!raw || raw.includes('@') || /rbm\.google/i.test(raw)) return ''
+  if (!raw || raw.includes('@') || raw.includes(';') || isGroupChatAddress(raw) || /rbm\.google/i.test(raw)) return ''
   const d = raw.replace(/\D/g, '')
   return d.length >= 10 ? d.slice(-10) : ''
 }
@@ -141,6 +149,11 @@ export function isVerifiedContactRecord(nameOrSender: string, address?: string, 
   const s = (nameOrSender || '').trim()
   const addr = (address || '').trim()
   if (!s || s.toLowerCase() === 'unknown') return false
+  if (isGroupChatAddress(addr)) {
+    const contactsOnly = getHubPrefs().contactsOnlyAlerts !== false
+    if (!contactsOnly) return true
+    return isContactFlag !== false
+  }
   if (s.includes('@') || addr.includes('@') || /rbm\.google/i.test(s) || /rbm\.google/i.test(addr)) return false
 
   const norm = normPhoneClient(addr) || normPhoneClient(s)
@@ -233,7 +246,7 @@ export function startSmsPolling(onUpdate?: () => void): () => void {
 export async function sendSmsReply(to: string, body: string, displayName?: string): Promise<boolean> {
   const { baseUrl } = getBackendConfig()
   const targetName = displayName || activeSmsRecipient?.name || to
-  const targetAddr = activeSmsRecipient?.address || to
+  const targetAddr = to || activeSmsRecipient?.address || ''
   if (!baseUrl || !targetAddr || !body.trim()) return false
   try {
     const res = await fetch(`${baseUrl}/api/sms/reply`, {
@@ -248,12 +261,14 @@ export async function sendSmsReply(to: string, body: string, displayName?: strin
       }),
     })
     if (res.ok) {
+      const grp = isGroupChatAddress(targetAddr)
       cachedSms = [
         ...cachedSms,
         {
           id: 'local-' + Date.now(),
           sender: targetName,
           address: targetAddr,
+          ...(grp ? { isGroup: true, chatGuid: targetAddr, fromName: 'You' } : {}),
           body: body.trim(),
           ts: Date.now(),
           direction: 'out' as const,
@@ -339,6 +354,7 @@ export function findContactByVoiceQuery(rawQuery: string): ContactEntry | null {
     }
   }
   for (const m of cachedSms) {
+    if (m.isGroup || isGroupChatAddress(m.chatGuid) || isGroupChatAddress(m.address)) continue
     if (m.sender && m.address && !pool.some((p) => p.name.toLowerCase() === m.sender.toLowerCase())) {
       pool.push({ name: m.sender, address: m.address })
     }

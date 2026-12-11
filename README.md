@@ -24,7 +24,7 @@ When a user pastes or links this Master README into your chat, follow these rule
    - **5.** **Drive Navigation** (with optional Voice Guidance), **Crypto & Portfolio**, **Calendar (`.ics` / CalDAV)**, and **Voice Notes**
    - **6.** **Glasses UI, Weather Header, Widgets, Home Favorites, Ring/Temple Controls & Connection Overrides**
    - **7.** **Personal Companion Bridge (Slot 2)** on Mac, Linux, or Windows (keeps `api.om3ga.ai` in Slot 1)
-   - **8.** **Mac Relay** (iPhone Messages SMS/iMessage & Call Alerts)
+   - **8.** **SMS & Call Alerts Relay** (iPhone Mac Relay & Android PC/Linux Bridge)
    - **9.** **Multi-Account Email (IMAP/SMTP)** & **Markdown Sync (Obsidian / local folder)**
    - **10.** **Terminals (Claude Code + tmux)** & **Desktop Media Control**
    - **11.** **Full Self-Hosting** (run everything on your own computer without `api.om3ga.ai`)
@@ -39,7 +39,7 @@ Open **OM3GA HUB -> Settings -> Advanced Settings** to see both server slots:
 | Slot | What Goes Here | Features Powered by This Slot | Required? |
 | :--- | :--- | :--- | :--- |
 | **Slot 1: Server Connection** | `https://api.om3ga.ai` (Hosted Cloud) OR your own self-hosted HTTPS server | Voice Wake ("Hey Omega" / "Omega"), Clear Voice, Movie Mode, Language Co-Pilot, AI Chat, Drive Navigation, Crypto & Portfolio, Calendar, Voice Notes, Weather | **Yes** *(for cloud features)* |
-| **Slot 2: Personal Companion Bridge** | Your own Mac/Linux/Windows **HTTPS** URL + token | Mac Relay (iPhone SMS/iMessage & Call Alerts), Terminals (Claude Code + tmux), Multi-Account Email (IMAP/SMTP), Desktop Media, Markdown Sync | **Optional** |
+| **Slot 2: Personal Companion Bridge** | Your own Mac/Linux/Windows **HTTPS** URL + token | SMS & Call Alerts (iPhone via Mac Relay; Android via PC/Linux Bridge), Terminals (Claude Code + tmux), Multi-Account Email (IMAP/SMTP), Desktop Media, Markdown Sync | **Optional** |
 
 * **Cloud-Only User (No Home Computer):** Configure **Slot 1** only (via Invite Code or Hosted token). Leave Slot 2 blank.
 * **Cloud + Personal Computer (Recommended Power Setup):** Keep **Slot 1** on `https://api.om3ga.ai` and enter your personal computer's HTTPS URL + token in **Slot 2**. Both run simultaneously.
@@ -78,7 +78,7 @@ Open **OM3GA HUB -> Settings -> Advanced Settings** to see both server slots:
 3. In Android **Settings -> Apps -> Even Realities -> Battery**, choose **Unrestricted** so Android does not sleep live voice wake or captions in the background.
 4. Open **OM3GA HUB** from the **Even Hub** tab (or **Me -> Beta tester** for beta builds) and connect Slot 1 via **Invite Code** or **Server Setup** (`https://api.om3ga.ai` + your bearer token).
    * *Success:* Top status bar turns green (`api.om3ga.ai · Hosted`).
-5. *Android Note:* The **Mac Relay** (Section 12) bridges Apple iCloud Continuity (`Messages` / `FaceTime` on a Mac). On Android without a Mac + Apple ID, leave **Messages** and **Call Alerts** toggled **OFF** inside **Advanced App Configuration**.
+5. *Android Note:* Like iOS, Android does not expose native SMS or call logs directly to an Even Hub WebView. **Multi-Account Email** works on Android via Slot 2 (Section 13). For **SMS & Call Alerts** on Android, no Mac is required—use a PC/Linux bridge paired to your Android phone via Slot 2 (see Section 12), or leave Messages and Call Alerts toggled **OFF** in **Glasses Menu Order** until configured.
 
 ---
 
@@ -306,9 +306,12 @@ Enable it: `systemctl --user daemon-reload && systemctl --user enable --now om3g
 
 ---
 
-## 12. Mac Relay Setup (iPhone Messages SMS/iMessage & Call Alerts)
+## 12. SMS & Call Alerts Relay (iPhone & Android)
 
-*Requires **Section 11 (Slot 2 Active)** and an always-on Mac signed into the same Apple ID as your iPhone.*
+*Neither iOS nor Android exposes native SMS or call logs directly to Even Hub WebView apps, so both platforms use the optional **Personal Companion Bridge (Slot 2)** from Section 11:*
+
+* **Android (No Mac Needed):** Connect your Android phone to a PC or Linux machine running your Slot 2 Companion Bridge (for example, bridging SMS/call notifications via KDE Connect or an Android relay tool into the companion backend). You do **not** need a Mac or Apple ID.
+* **iPhone (iOS):** Apple restricts SMS/iMessage and call history to Apple devices, so iPhone requires an always-on Mac signed into the same Apple ID running the relay below.
 
 ### Step 12A — Enable Forwarding on iPhone & Check Mac Messages
 1. On iPhone: **Settings -> Apps -> Messages -> Text Message Forwarding** -> toggle your **Mac ON**.

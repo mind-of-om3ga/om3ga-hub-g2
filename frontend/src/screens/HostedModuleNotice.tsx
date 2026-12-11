@@ -26,22 +26,30 @@ export function HostedModuleNotice({ moduleId, onOpenSettings }: Props) {
       <p className="text-[11px] text-text-dim leading-relaxed">
         {g.isBeta ? (
           <>
-            Need help linking your device? Contact{' '}
+            Step-by-step iPhone &amp; Android instructions are in the Setup README, or contact{' '}
             <a href={`mailto:${g.email}`} className="underline font-mono">
               {g.email}
-            </a>{' '}
-            or check the README &amp; AI Setup Guide in Settings.
+            </a>
+            .
           </>
         ) : (
           <>
-            Need help connecting this? Refer to the README or use the AI Setup Guide in Settings.
+            Step-by-step iPhone &amp; Android instructions are in the Master Setup README.
           </>
         )}
       </p>
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" onClick={onOpenSettings}>
-          Open AI Setup Guide
+          Open Setup README
         </Button>
+        <a
+          href="https://github.com/mind-of-om3ga/om3ga-hub-g2#readme"
+          target="_blank"
+          rel="noreferrer"
+          className="text-[11px] underline font-mono text-text-dim"
+        >
+          GitHub README ↗
+        </a>
       </div>
     </div>
   )

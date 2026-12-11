@@ -502,7 +502,7 @@ export async function enrollSelfVoiceprint(reset = false): Promise<boolean> {
       await new Promise((r) => setTimeout(r, 1000))
     }
     voiceprintCountdown = 0
-    voiceprintMessage = 'Saving voiceprint on Bizon...'
+    voiceprintMessage = 'Saving voiceprint...'
     emit()
 
     const pcm = await stopCapture()
@@ -697,7 +697,7 @@ const WORD_TO_LVL: Record<string, DisplayBrightnessLevel> = {
   '1': 1, one: 1, '2': 2, two: 2, '3': 3, three: 3, '4': 4, four: 4, '5': 5, five: 5,
 }
 
-const SELF_CARRYOVER_MS = 2800
+const SELF_CARRYOVER_MS = 4200
 let lastConfirmedSelfMs = 0
 let lastConfirmedOtherMs = 0
 
@@ -735,6 +735,17 @@ function classifySpeaker(
         roleLabel: 'self(vp)',
       }
     }
+    const holdFloor = Math.max(0.28, settings.voiceprintThreshold - 0.14)
+    if (recentSelf && speakerSim >= holdFloor) {
+      if (speakerSim >= Math.max(0.32, settings.voiceprintThreshold - 0.08)) {
+        lastConfirmedSelfMs = now
+      }
+      return {
+        isSelfForDim: true,
+        isSelfForFilter: false,
+        roleLabel: 'self(hold)',
+      }
+    }
     if (
       recentSelf &&
       words > 0 &&
@@ -747,7 +758,7 @@ function classifySpeaker(
         roleLabel: 'self(carry)',
       }
     }
-    if (words >= 2 || speakerSim < settings.voiceprintThreshold - 0.12) {
+    if (words >= 2 || speakerSim < holdFloor) {
       lastConfirmedOtherMs = now
     }
     return {
@@ -792,10 +803,10 @@ async function processNextClearVoiceJob(): Promise<void> {
   try {
     const res = await transcribeClearVoiceAudio(job.pcm)
     const rawText = res.text
-    if (getLastClearVoiceEngine() === 'pc') {
+    if (getLastClearVoiceEngine() === 'pc' && res.voiceprintSamples > 0) {
       voiceprintSamples = res.voiceprintSamples
       writeCachedVpSamples(res.voiceprintSamples)
-      if (res.voiceprintSamples > 0) voiceprintModelLoaded = true
+      voiceprintModelLoaded = true
     }
     const spk = classifySpeaker(job, res.speakerSim, rawText)
     lastPeakRms = job.peakRms

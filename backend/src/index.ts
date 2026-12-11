@@ -248,6 +248,9 @@ const handleIncomingSms = (req: Request, res: Response) => {
   const item = addIncomingSms(sender, body, {
     id: req.body?.id ? String(req.body.id) : undefined,
     address: req.body?.address ? String(req.body.address) : undefined,
+    chatGuid: req.body?.chatGuid ? String(req.body.chatGuid) : undefined,
+    isGroup: req.body?.isGroup === true,
+    fromName: req.body?.fromName ? String(req.body.fromName) : undefined,
     ts: typeof req.body?.ts === 'number' ? req.body.ts : undefined,
     direction: req.body?.direction === 'out' ? 'out' : 'in',
     isContact: req.body?.isContact === true,

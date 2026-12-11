@@ -6,6 +6,9 @@ export interface SmsItem {
   id: string
   sender: string
   address?: string
+  chatGuid?: string
+  isGroup?: boolean
+  fromName?: string
   body: string
   ts: number
   direction: 'in' | 'out'
@@ -29,8 +32,13 @@ export const SELF_NAMES = new Set(
     .filter(Boolean)
 )
 
+export function isGroupChatAddress(raw?: string): boolean {
+  const v = (raw || '').trim()
+  return Boolean(v && (v.includes(';+;') || /^chat\d+/i.test(v)))
+}
+
 export function normPhone(raw: string): string {
-  if (!raw || raw.includes('@') || /rbm\.google/i.test(raw)) return ''
+  if (!raw || raw.includes('@') || raw.includes(';') || isGroupChatAddress(raw) || /rbm\.google/i.test(raw)) return ''
   const digits = raw.replace(/\D/g, '')
   if (digits.length < 10) return ''
   return digits.slice(-10)
@@ -51,7 +59,10 @@ let contactsMap: Record<string, string> = loadContacts()
 function capPerThread(items: SmsItem[]): SmsItem[] {
   const byPeer = new Map<string, SmsItem[]>()
   for (const m of items) {
-    const key = normPhone(m.address || m.sender) || m.sender.toLowerCase()
+    const isGrp = Boolean(m.isGroup || isGroupChatAddress(m.chatGuid) || isGroupChatAddress(m.address))
+    const key = isGrp
+      ? `grp:${(m.chatGuid || m.address || m.sender).trim()}`
+      : (normPhone(m.address || m.sender) || m.sender.toLowerCase())
     const list = byPeer.get(key) ?? []
     list.push(m)
     byPeer.set(key, list)
@@ -119,6 +130,16 @@ function loadSms(): SmsItem[] {
     if (!Array.isArray(raw)) return []
     return capPerThread(
       raw.filter((m) => {
+        if (m.isGroup || isGroupChatAddress(m.chatGuid) || isGroupChatAddress(m.address)) {
+          const guid = String(m.chatGuid || m.address || '').trim()
+          const rawS = String(m.sender || '').trim()
+          if (!guid || !rawS) return false
+          m.isGroup = true
+          m.chatGuid = guid
+          m.address = guid
+          m.sender = rawS
+          return true
+        }
         const res = resolveContact(m.sender || '', m.address)
         if (res) {
           m.sender = res.name
@@ -179,46 +200,67 @@ export function listSms(): SmsItem[] {
 export function addIncomingSms(
   sender: string,
   body: string,
-  opts?: { id?: string; address?: string; ts?: number; direction?: 'in' | 'out'; isContact?: boolean }
+  opts?: {
+    id?: string
+    address?: string
+    chatGuid?: string
+    isGroup?: boolean
+    fromName?: string
+    ts?: number
+    direction?: 'in' | 'out'
+    isContact?: boolean
+  }
 ): SmsItem | null {
   if (opts?.id && messages.some((m) => m.id === opts.id)) {
     return messages.find((m) => m.id === opts.id) ?? null
   }
-  const resolved = resolveContact(sender, opts?.address)
   const cleanSender = (sender || '').trim()
   const cleanAddr = (opts?.address || cleanSender).trim()
+  const cleanGuid = (opts?.chatGuid || '').trim()
+  const isGroup = Boolean(opts?.isGroup || isGroupChatAddress(cleanGuid) || isGroupChatAddress(cleanAddr))
+  const fromName = opts?.fromName ? opts.fromName.trim() : undefined
   let finalSender: string
   let finalAddr: string
   let isContact: boolean
-  if (resolved) {
-    finalSender = resolved.name
-    finalAddr = resolved.address
-    isContact = true
-  } else {
-    if (!cleanSender || /rbm\.google/i.test(cleanSender) || /rbm\.google/i.test(cleanAddr)) {
-      return null
-    }
-    const norm = normPhone(cleanAddr) || normPhone(cleanSender)
-    if (norm && SELF_NUMBERS.has(norm)) return null
+  if (isGroup) {
+    if (!cleanSender || !(cleanGuid || cleanAddr)) return null
     finalSender = cleanSender
-    finalAddr = norm ? `+1${norm}` : cleanAddr
-    isContact = false
+    finalAddr = cleanGuid || cleanAddr
+    isContact = opts?.isContact !== false
+  } else {
+    const resolved = resolveContact(sender, opts?.address)
+    if (resolved) {
+      finalSender = resolved.name
+      finalAddr = resolved.address
+      isContact = true
+    } else {
+      if (!cleanSender || /rbm\.google/i.test(cleanSender) || /rbm\.google/i.test(cleanAddr)) {
+        return null
+      }
+      const norm = normPhone(cleanAddr) || normPhone(cleanSender)
+      if (norm && SELF_NUMBERS.has(norm)) return null
+      finalSender = cleanSender
+      finalAddr = norm ? `+1${norm}` : cleanAddr
+      isContact = false
+    }
   }
 
   const cleanBody = normalizeSmsBody(body)
   const ts = opts?.ts ?? Date.now()
-  const dup = messages.find(
-    (m) =>
-      (m.address === finalAddr || m.sender === finalSender) &&
-      m.body === cleanBody &&
-      Math.abs(m.ts - ts) < 90_000
-  )
+  const dup = messages.find((m) => {
+    const sameThread = isGroup
+      ? Boolean(m.isGroup && (m.chatGuid || m.address) === finalAddr)
+      : (!m.isGroup && (m.address === finalAddr || m.sender === finalSender))
+    return sameThread && m.body === cleanBody && Math.abs(m.ts - ts) < 90_000
+  })
   if (dup) return dup
 
   const item: SmsItem = {
     id: opts?.id || `sms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     sender: finalSender,
     address: finalAddr,
+    ...(isGroup ? { isGroup: true, chatGuid: finalAddr } : cleanGuid ? { chatGuid: cleanGuid } : {}),
+    ...(fromName ? { fromName } : {}),
     body: cleanBody,
     ts,
     direction: opts?.direction ?? 'in',
@@ -231,19 +273,26 @@ export function addIncomingSms(
 }
 
 export function addOutgoingSms(recipient: string, body: string, displayName?: string): SmsItem {
-  const resolved = resolveContact(displayName || recipient, recipient)
-  const norm = normPhone(recipient)
-  const addr = resolved?.address || (norm ? `+1${norm}` : recipient.trim())
-  const disp =
-    resolved?.name ||
-    (norm && contactsMap[norm]) ||
-    (displayName && /[a-zA-Z]/.test(displayName) ? displayName.trim() : '') ||
-    recipient.trim()
+  const isGroup = isGroupChatAddress(recipient)
+  const resolved = isGroup ? null : resolveContact(displayName || recipient, recipient)
+  const norm = isGroup ? '' : normPhone(recipient)
+  const addr = isGroup
+    ? recipient.trim()
+    : (resolved?.address || (norm ? `+1${norm}` : recipient.trim()))
+  const disp = isGroup
+    ? (displayName?.trim() || recipient.trim())
+    : (
+        resolved?.name ||
+        (norm && contactsMap[norm]) ||
+        (displayName && /[a-zA-Z]/.test(displayName) ? displayName.trim() : '') ||
+        recipient.trim()
+      )
 
   const item: SmsItem = {
     id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     sender: disp,
     address: addr,
+    ...(isGroup ? { isGroup: true, chatGuid: addr, fromName: 'You' } : {}),
     body: body.trim(),
     ts: Date.now(),
     direction: 'out',

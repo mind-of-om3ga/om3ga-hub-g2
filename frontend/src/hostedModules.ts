@@ -46,31 +46,31 @@ export const HOSTED_MODULE_INFO: Record<HostedUnlinkedModuleId, HostedModuleInfo
   messages: {
     glassesHeader: 'MESSAGES',
     phoneNotice:
-      'Not available out of the box on iPhone — Apple restricts SMS/iMessage access. To use Messages on iOS, you need an always-on Mac signed into iCloud running the OM3GA companion bridge.',
+      'Direct SMS access is not exposed to Even Hub apps on iPhone or Android — both require the optional Personal Companion Bridge (Slot 2). iPhone uses an always-on Mac signed into iCloud; Android uses a PC/Linux companion bridge paired to your phone (no Mac needed).',
     glassesBody: [
-      '  Not available directly on iOS.',
-      '  iPhone SMS/iMessage requires an',
-      '  always-on Mac relay on iCloud.',
+      '  Requires Companion Bridge (Slot 2).',
+      '  iPhone: Mac relay on iCloud.',
+      '  Android: PC/Linux bridge (no Mac).',
     ],
   },
   calls: {
     glassesHeader: 'CALL ALERTS',
     phoneNotice:
-      'Not available out of the box on iPhone — incoming and missed call alerts on iOS require an always-on Mac signed into FaceTime/iCloud running the OM3GA companion bridge.',
+      'Direct call-log access is not exposed to Even Hub apps on iPhone or Android — both require the optional Personal Companion Bridge (Slot 2). iPhone uses an always-on Mac signed into FaceTime/iCloud; Android uses a PC/Linux companion bridge paired to your phone (no Mac needed).',
     glassesBody: [
-      '  Not available directly on iOS.',
-      '  iPhone call alerts require an',
-      '  always-on Mac relay on iCloud.',
+      '  Requires Companion Bridge (Slot 2).',
+      '  iPhone: Mac relay on iCloud.',
+      '  Android: PC/Linux bridge (no Mac).',
     ],
   },
   email: {
     glassesHeader: 'EMAIL',
     phoneNotice:
-      'Email requires the companion bridge plus your own IMAP / Google App Password so your inbox credentials stay on your own machine.',
+      'Works for both iPhone and Android via the optional Personal Companion Bridge (Slot 2) plus your own IMAP / Google App Password so your inbox credentials stay on your own machine.',
     glassesBody: [
-      '  Requires the companion bridge',
-      '  plus your own IMAP or Google',
-      '  App Password to read mail.',
+      '  Works on iPhone & Android via',
+      '  Companion Bridge + your own',
+      '  IMAP or Google App Password.',
     ],
   },
 }
@@ -82,9 +82,9 @@ export function getHostedGuidance() {
     isBeta,
     email,
     glassesTag: isBeta ? 'BETA' : 'SETUP',
-    phoneBadge: isBeta ? 'Not Included in Hosted Beta' : 'Own Device Setup Required',
+    phoneBadge: isBeta ? 'Companion Bridge Required' : 'Own Device Setup Required',
     glassesFooterLines: isBeta
-      ? [`  Contact ${email} or see`, '  README / AI Guide in phone app.']
-      : ['  Refer to the README or AI', '  Setup Guide in phone Settings.'],
+      ? [`  See Setup README in phone app`, `  or contact ${email}.`]
+      : ['  Open the Setup README in the', '  phone app for iOS & Android steps.'],
   }
 }

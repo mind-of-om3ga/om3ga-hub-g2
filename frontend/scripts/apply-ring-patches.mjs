@@ -134,13 +134,19 @@ function noBorder(el) {`
         const t = spec.clockTile;
         if (needRebuild) {
             await this.rawBridge.rebuildPageContainer(new RebuildPageContainer({
-                containerTotalNum: 5,
+                containerTotalNum: 6,
                 textObject: [
                     new TextContainerProperty({
-                        containerID: 1, containerName: 'home-top',
+                        containerID: 1, containerName: 'overlay',
+                        xPosition: 0, yPosition: 0, width: DISPLAY_W, height: DISPLAY_H,
+                        borderWidth: 0, borderColor: 0, paddingLength: 0,
+                        content: '', isEventCapture: 1,
+                    }),
+                    new TextContainerProperty({
+                        containerID: 6, containerName: 'home-top',
                         xPosition: spec.topX, yPosition: 10, width: DISPLAY_W - spec.topX, height: 34,
                         borderWidth: 0, borderColor: 0, paddingLength: 0,
-                        content: spec.topText, isEventCapture: 1, textColor: spec.textColor,
+                        content: spec.topText, isEventCapture: 0, textColor: spec.textColor,
                     }),
                     new TextContainerProperty({
                         containerID: 3, containerName: 'home-date',
@@ -183,7 +189,7 @@ function noBorder(el) {`
             return;
         }
         const updates = [
-            [1, 'home-top', '_lastHomeTopKey', topKey, spec.topText],
+            [6, 'home-top', '_lastHomeTopKey', topKey, spec.topText],
             [3, 'home-date', '_lastHomeDateKey', dateKey, spec.dateText],
             [4, 'home-status', '_lastHomeStatusKey', statusKey, spec.statusText],
             [5, 'home-favs', '_lastHomeFavKey', favKey, spec.favText || ' '],

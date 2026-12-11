@@ -1065,6 +1065,8 @@ export async function startDriveNavigationResolved(dest: {
   rawQuery?: string
 }): Promise<{ ok: boolean; error?: string }> {
   stopNavSimulationInternal()
+  setDisplayOff(false)
+  pendingGlassesAutoOpen = true
   navBusy = true
   navError = null
   emit()
@@ -1136,6 +1138,8 @@ export async function startDriveNavigation(destinationQuery: string): Promise<{ 
   if (!clean) return { ok: false, error: 'Enter or speak a destination.' }
 
   stopNavSimulationInternal()
+  setDisplayOff(false)
+  pendingGlassesAutoOpen = true
   navBusy = true
   navError = null
   emit()

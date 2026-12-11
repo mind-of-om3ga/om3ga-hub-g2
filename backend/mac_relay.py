@@ -87,8 +87,16 @@ def run_mac(zsh_script: str, timeout: int = 25) -> str:
     return res.stdout
 
 
+def is_group_guid(raw: str) -> bool:
+    v = (raw or "").strip()
+    return bool(v and (";+;" in v or re.match(r"^chat\d+", v, flags=re.I)))
+
+
 def norm10(raw: str) -> str:
-    cleaned = re.sub(r"(?:ext\.?|x|;|,).*$", "", raw or "", flags=re.I)
+    v = (raw or "").strip()
+    if not v or ";" in v or "@" in v or is_group_guid(v):
+        return ""
+    cleaned = re.sub(r"(?:ext\.?|x|;|,).*$", "", v, flags=re.I)
     digits = re.sub(r"\D+", "", cleaned)
     if len(digits) == 11 and digits.startswith("1"):
         digits = digits[1:]
@@ -241,7 +249,17 @@ SMS_JSON=$(/usr/bin/sqlite3 -readonly -json "$HOME/Library/Messages/chat.db" "
          m.is_from_me AS is_from_me,
          m.error AS err_code,
          m.date AS date_raw,
-         COALESCE(h.id, c.chat_identifier, '') AS addr
+         COALESCE(h.id, '') AS handle_addr,
+         COALESCE(c.chat_identifier, '') AS chat_ident,
+         COALESCE(c.guid, '') AS chat_guid,
+         COALESCE(c.style, 45) AS chat_style,
+         COALESCE(c.display_name, '') AS chat_name,
+         COALESCE((
+           SELECT GROUP_CONCAT(h2.id, ',')
+           FROM chat_handle_join chj
+           JOIN handle h2 ON h2.ROWID = chj.handle_id
+           WHERE chj.chat_id = c.ROWID
+         ), '') AS participants
   FROM message m
   LEFT JOIN handle h ON m.handle_id = h.ROWID
   LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
@@ -249,7 +267,7 @@ SMS_JSON=$(/usr/bin/sqlite3 -readonly -json "$HOME/Library/Messages/chat.db" "
   WHERE m.ROWID > {last_sms}
   GROUP BY m.ROWID
   ORDER BY m.ROWID ASC
-  LIMIT 40;
+  LIMIT 150;
 " 2>/dev/null)
 CALL_JSON=$(/usr/bin/sqlite3 -readonly -json "$HOME/Library/Application Support/CallHistoryDB/CallHistory.storedata" "
   SELECT c.Z_PK AS pk,
@@ -277,21 +295,74 @@ printf '{{"sms": %s, "calls": %s}}\\n' "${{SMS_JSON:-[]}}" "${{CALL_JSON:-[]}}"
         rowid = int(m["rowid"])
         err_code = int(m.get("err_code") or 0)
         body = (m.get("text") or "").strip() or decode_attributed_body(m.get("attr_hex") or "")
-        addr = (m.get("addr") or "").strip()
-        n10 = norm10(addr)
-        sender_name = contacts.get(n10) or addr or "Unknown"
-        is_contact = bool(n10 and n10 in contacts)
+        handle_addr = (m.get("handle_addr") or "").strip()
+        chat_ident = (m.get("chat_ident") or "").strip()
+        chat_guid = (m.get("chat_guid") or "").strip()
+        chat_style = int(m.get("chat_style") or 45)
+        chat_name = (m.get("chat_name") or "").strip()
+        part_raw = [x.strip() for x in (m.get("participants") or "").split(",") if x.strip()]
+        is_group = (chat_style == 43) or is_group_guid(chat_guid) or (len(part_raw) > 1)
+        is_from_me = int(m.get("is_from_me") or 0) == 1
+
+        if is_group:
+            resolved_names = []
+            any_contact = False
+            seen_p = set()
+            for raw_p in part_raw:
+                pn10 = norm10(raw_p)
+                key_p = pn10 or raw_p.lower()
+                if key_p in seen_p:
+                    continue
+                seen_p.add(key_p)
+                cname = contacts.get(pn10) if pn10 else None
+                if cname:
+                    any_contact = True
+                    short = cname.split("(")[0].strip().split()[0]
+                    resolved_names.append(short or cname)
+                else:
+                    resolved_names.append(raw_p[-4:] if pn10 else raw_p[:12])
+            if chat_name:
+                clean_cname = re.sub(r"\s+", " ", chat_name).strip()
+                sender_name = f"GRP: {clean_cname}"
+            elif resolved_names:
+                head = ", ".join(resolved_names[:2])
+                extra = f" +{len(resolved_names) - 2}" if len(resolved_names) > 2 else ""
+                sender_name = f"GRP: {head}{extra}"
+            else:
+                sender_name = "GRP: Group Chat"
+            h_n10 = norm10(handle_addr)
+            if is_from_me:
+                from_name = "You"
+            else:
+                h_name = contacts.get(h_n10) if h_n10 else None
+                from_name = (h_name.split("(")[0].strip().split()[0] if h_name else (handle_addr or "Member"))
+            post_addr = chat_guid or chat_ident
+            is_contact = any_contact or bool(chat_name)
+        else:
+            addr = handle_addr or chat_ident
+            n10 = norm10(addr)
+            sender_name = contacts.get(n10) or addr or "Unknown"
+            post_addr = f"+1{n10}" if n10 else addr
+            is_contact = bool(n10 and n10 in contacts)
+            from_name = None
+
         if body and err_code == 0:
-            api_req("POST", "/sms/incoming", {
+            payload_sms = {
                 "id": f"mac-sms-{m.get('guid') or rowid}",
                 "sender": sender_name,
-                "address": f"+1{n10}" if n10 else addr,
+                "address": post_addr,
+                "chatGuid": chat_guid or None,
+                "isGroup": is_group,
                 "body": body,
                 "ts": apple_ts_to_ms(m.get("date_raw")),
-                "direction": "out" if int(m.get("is_from_me") or 0) == 1 else "in",
+                "direction": "out" if is_from_me else "in",
                 "isContact": is_contact,
-            })
-            log(f"SMS rowid={rowid} ({'out' if int(m.get('is_from_me') or 0) == 1 else 'in'}) {sender_name}: {body[:40]}")
+            }
+            if from_name:
+                payload_sms["fromName"] = from_name
+            api_req("POST", "/sms/incoming", payload_sms)
+            who = f"{sender_name} [{from_name}]" if is_group and from_name else sender_name
+            log(f"SMS rowid={rowid} ({'out' if is_from_me else 'in'}) {who}: {body[:40]}")
         elif err_code != 0:
             log(f"SMS rowid={rowid} FAILED in Messages.app (error={err_code}) for {sender_name}")
         state["last_sms_rowid"] = max(int(state.get("last_sms_rowid", 0)), rowid)
@@ -333,16 +404,59 @@ def send_pending_outbox() -> None:
     item = res.get("item") if isinstance(res, dict) else None
     if not item:
         return
-    target = (item.get("address") or item.get("recipient") or item.get("sender") or "").strip()
+    target = (item.get("chatGuid") or item.get("address") or item.get("recipient") or item.get("sender") or "").strip()
     body = (item.get("body") or "").strip()
     if not target or not body:
+        return
+
+    b64_body = base64.b64encode(body.encode("utf-8")).decode("ascii")
+
+    if bool(item.get("isGroup")) or is_group_guid(target):
+        b64_guid = base64.b64encode(target.encode("utf-8")).decode("ascii")
+        zsh_grp = f"""
+TGUID=$(printf '%s' '{b64_guid}' | /usr/bin/base64 -D)
+BODY=$(printf '%s' '{b64_body}' | /usr/bin/base64 -D)
+/usr/bin/osascript - "$TGUID" "$BODY" <<'APPLESCRIPT'
+on run argv
+  set tGuid to item 1 of argv
+  set tBody to item 2 of argv
+  set shortId to tGuid
+  if tGuid contains ";+;" then
+    set AppleScript's text item delimiters to ";+;"
+    set shortId to text item 2 of tGuid
+    set AppleScript's text item delimiters to ""
+  end if
+  tell application "Messages"
+    try
+      send tBody to (text chat id tGuid)
+      return "sent:group-textchat:" & tGuid
+    end try
+    try
+      send tBody to (chat id tGuid)
+      return "sent:group-chatid:" & tGuid
+    end try
+    repeat with c in chats
+      try
+        set cid to (id of c as text)
+        if cid is tGuid or cid contains shortId then
+          send tBody to c
+          return "sent:group-match:" & cid
+        end if
+      end try
+    end repeat
+  end tell
+  error "group chat not found: " & tGuid
+end run
+APPLESCRIPT
+"""
+        way = run_mac(zsh_grp, timeout=20).strip()
+        log(f"Sent queued GROUP reply to {target} [svc={way}]")
         return
 
     n10 = norm10(target)
     lookup_tail = n10 if n10 else re.sub(r"[^0-9A-Za-z@.+_-]", "", target)
     e164 = f"+1{n10}" if n10 else target
     b64_target = base64.b64encode(e164.encode("utf-8")).decode("ascii")
-    b64_body = base64.b64encode(body.encode("utf-8")).decode("ascii")
 
     zsh = f"""
 TARGET=$(printf '%s' '{b64_target}' | /usr/bin/base64 -D)
@@ -350,8 +464,11 @@ BODY=$(printf '%s' '{b64_body}' | /usr/bin/base64 -D)
 PREF_SVC=$(/usr/bin/sqlite3 -readonly "$HOME/Library/Messages/chat.db" "
   SELECT m.service
   FROM message m
+  JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+  JOIN chat c ON c.ROWID = cmj.chat_id
   LEFT JOIN handle h ON m.handle_id = h.ROWID
-  WHERE h.id LIKE '%{lookup_tail}'
+  WHERE c.style = 45
+    AND (h.id LIKE '%{lookup_tail}' OR c.chat_identifier LIKE '%{lookup_tail}')
     AND m.error = 0
     AND m.service IS NOT NULL
   ORDER BY m.ROWID DESC

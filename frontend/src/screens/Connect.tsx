@@ -408,7 +408,7 @@ export function Connect() {
                   ? `Disconnected (${compHostLabel})`
                   : usingPrimaryAsCompanion
                     ? `Using primary server (${hostLabel})`
-                    : 'Optional · Mac Relay, Terminals & Email'}
+                    : 'Optional · SMS/Calls Relay (iOS/Android), Terminals & Email'}
             </span>
           </div>
         </div>
@@ -429,7 +429,7 @@ export function Connect() {
       {showCompSetup && (
         <div className="space-y-2 rounded bg-surface p-3">
           <div className="text-xs text-text-dim leading-snug">
-            Keep Server Connection above on <strong>https://api.om3ga.ai</strong> for Cloud apps. Optionally add your own Mac/PC HTTPS bridge here (via Tailscale Serve or Cloudflare Tunnel) for Mac SMS/Calls, Terminals, Email, and Desktop Media.
+            Keep Server Connection above on <strong>https://api.om3ga.ai</strong> for Cloud apps. Optionally add your own Mac/PC HTTPS bridge here (via Tailscale Serve or Cloudflare Tunnel) for iPhone/Android SMS &amp; Calls, Terminals, Email, and Desktop Media.
           </div>
           <div className="space-y-1">
             <label className="text-normal-detail text-text-dim">Companion Bridge URL (HTTPS)</label>
@@ -501,11 +501,19 @@ function TerminalBetaPreview() {
             <a href={`mailto:${OM3GA_CONFIG.betaContactEmail}`} className="underline font-mono">
               {OM3GA_CONFIG.betaContactEmail}
             </a>{' '}
-            or open the AI Setup Guide below.
+            or open the{' '}
+            <a href="https://github.com/mind-of-om3ga/om3ga-hub-g2#readme" target="_blank" rel="noreferrer" className="underline font-mono">
+              Master Setup README ↗
+            </a>
+            .
           </>
         ) : (
           <>
-            Need help linking your own coding terminal? Refer to the README or use the AI Setup Guide below.
+            Need help linking your own coding terminal? See the{' '}
+            <a href="https://github.com/mind-of-om3ga/om3ga-hub-g2#readme" target="_blank" rel="noreferrer" className="underline font-mono">
+              Master Setup README ↗
+            </a>
+            .
           </>
         )}
       </p>
