@@ -352,8 +352,7 @@ if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', () => { try { deactivateKeepAlive(); } catch {} });
     document.addEventListener('visibilitychange', () => {
         try {
-            if (document.hidden) deactivateKeepAlive();
-            else activateKeepAlive(__om3gaLastLockName);
+            if (!document.hidden) activateKeepAlive(__om3gaLastLockName);
         } catch {}
     });
 }

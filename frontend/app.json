@@ -1,8 +1,8 @@
 {
   "package_id": "ai.om3ga.hub",
   "edition": "202601",
-  "name": "Om3ga Hub",
-  "version": "1.0.17",
+  "name": "OM3GA HUB",
+  "version": "1.0.19",
   "min_sdk_version": "0.0.14",
   "entrypoint": "index.html",
   "supported_languages": [
@@ -15,7 +15,33 @@
     },
     {
       "name": "network",
-      "desc": "Connect to your configured OM3GA Hub backend server and optional external services (weather, maps, crypto, AI)."
+      "desc": "Connect to your configured OM3GA HUB backend server and optional external services (weather, maps, crypto, AI).",
+      "whitelist": [
+        "https://api.om3ga.ai",
+        "wss://api.om3ga.ai",
+        "https://om3ga.ai",
+        "https://www.om3ga.ai",
+        "https://ipapi.co",
+        "https://api.open-meteo.com",
+        "https://api.exchange.coinbase.com",
+        "https://api.coinbase.com",
+        "https://api.kraken.com",
+        "https://min-api.cryptocompare.com",
+        "https://mempool.space",
+        "https://xrplcluster.com",
+        "https://ethereum-rpc.publicnode.com",
+        "https://solana-rpc.publicnode.com",
+        "https://api.x.ai",
+        "https://generativelanguage.googleapis.com",
+        "https://api.openai.com",
+        "https://cdn.jsdelivr.net",
+        "https://photon.komoot.io",
+        "https://nominatim.openstreetmap.org",
+        "https://router.project-osrm.org",
+        "https://raw.githubusercontent.com",
+        "https://github.com",
+        "https://coinmarketcap.com"
+      ]
     }
   ]
 }
