@@ -1559,6 +1559,17 @@ export function HubCustomizerCard() {
     try { window.scrollTo(0, 0) } catch {}
   }
 
+  function openVoiceCommandsSection() {
+    setTab('settings')
+    setTimeout(() => {
+      try {
+        document
+          .getElementById('om3ga-voice-commands-section')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } catch {}
+    }, 80)
+  }
+
   // Keep user on Language Co-Pilot when starting Conversation Mode (no forced ClearVoice jump)
   const [showReadmeModal, setShowReadmeModal] = useState(false)
   function openMasterReadmeSection() {
@@ -1809,12 +1820,26 @@ export function HubCustomizerCard() {
       </button>
 
       {/* Live Telemetry Strip */}
-      <div className="flex flex-nowrap items-center justify-between gap-2 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5 min-h-[44px]">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-xl border border-black/15 bg-black/5 px-3.5 py-2.5 min-h-[44px]">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge>{online ? '● Online' : '○ Offline'}</Badge>
           {batPill && <Badge>{batPill}</Badge>}
+          <button
+            type="button"
+            onClick={() => openVoiceCommandsSection()}
+            className="inline-flex items-center gap-1 rounded-full border border-black/15 bg-white/75 hover:bg-white active:bg-black/10 px-2.5 py-0.5 text-[12px] font-semibold text-text whitespace-nowrap transition-colors"
+            title="Tap to view or change Verbal Commands in Settings"
+          >
+            <span>Verbal Commands:</span>
+            <span
+              className="font-bold"
+              style={{ color: prefs.voiceWakeEnabled ? '#16a34a' : '#dc2626' }}
+            >
+              {prefs.voiceWakeEnabled ? 'On' : 'Off'}
+            </span>
+          </button>
         </div>
-        <span className="text-[14px] font-mono font-semibold text-text-dim">
+        <span className="text-[14px] font-mono font-semibold text-text-dim shrink-0">
           v{OM3GA_CONFIG.version}
         </span>
       </div>
@@ -2383,7 +2408,7 @@ export function HubCustomizerCard() {
                       ? '● LISTENING'
                       : 'CONNECTING G2…'
             return (
-              <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+              <div id="om3ga-voice-commands-section" className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="text-normal-subtitle">&quot;Hey Omega&quot; Hands-Free Voice</div>

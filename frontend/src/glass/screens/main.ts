@@ -1727,8 +1727,8 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
   const clockTile = renderHomeClockTile(parts, bLvl)
   if (!clockTile) return null
 
-  const topText = homeFavIndex === -2 ? '[OM3GA HUB Dashboard]' : ' OM3GA HUB Dashboard'
-  const topX = centeredX('[OM3GA HUB Dashboard]')
+  const topText = homeFavIndex === -2 ? '[Go to Dashboard ›]' : ' Go to Dashboard ›'
+  const topX = centeredX('[Go to Dashboard ›]')
   const dateX = centeredX(dateStr.replace(/\d/g, '8'))
   const statusX = centeredX(statusStr.replace(/\d/g, '8').replace(/Offline/g, 'Online'))
   const favX = fav.baseX
@@ -1756,7 +1756,7 @@ function renderHomeTextFallback() {
   const statusStr = bat ? `${bat} ${conn}` : conn
   const fav = buildHomeFavoritesParts()
   const lines = [
-    line(centerHomePxLine(homeFavIndex === -2 ? '[OM3GA HUB Dashboard]' : 'OM3GA HUB Dashboard')),
+    line(centerHomePxLine(homeFavIndex === -2 ? '[Go to Dashboard ›]' : 'Go to Dashboard ›')),
     line(' '),
     line(centerHomePxLine(formatHomeTimeParts(now).full)),
     line(' '),
