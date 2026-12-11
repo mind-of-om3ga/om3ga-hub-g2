@@ -486,3 +486,10 @@ O3_CLIENT_URL=http://127.0.0.1:8910
 | **Brightness Level 1 (20%) is locked** | Clear Voice **Dim Own Voice** reserves Level 1 | Turn **Dim Own Voice** OFF in Clear Voice settings, or use **Movie Mode**. |
 | **Mac Relay prints `Operation not permitted`** | macOS Full Disk Access not enabled (or script not restarted after enabling) | Enable **Full Disk Access** for Terminal, `sshd-keygen-wrapper`, and Python3 in macOS Privacy & Security, then stop (`Ctrl + C`) and restart `mac_relay.py`. |
 | **Email shows empty / auth error** | Regular password used instead of 16-char App Password | Turn on 2FA and generate an App Password (Section 13) for `~/.cc-g2/email-accounts.json`, then restart backend. |
+
+### Exiting OM3GA HUB Back to Even Realities
+
+- **Display (Home) double-tap:** Double-tap your temple or R1 ring on the Home Display to trigger Even OS's native exit confirmation and return to Even Realities.
+- **Opening the Dashboard from Home:** Single-tap on the Home Display (or scroll up to highlight `[OM3GA HUB Dashboard]` and tap/double-tap).
+- **Dashboard Exit:** Scroll to **`● EXIT`** at the bottom of the OM3GA HUB Dashboard.
+- **Voice Exit (anywhere):** Say **`"Hey Omega, exit"`** or **`"Hey Omega, exit Omega Hub"`** (or **`"Omega, exit"`** when Quick "Omega" Commands is enabled).

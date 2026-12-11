@@ -649,6 +649,7 @@ function HomeClearVoiceStatus() {
       <Badge>
         {cv.voiceprintSamples > 0 ? `Voice ${cv.voiceprintSamples}/5` : 'Voice Not Set'}
       </Badge>
+      {cv.clearView && <Badge>ClearView ON</Badge>}
     </div>
   )
 }
@@ -689,6 +690,35 @@ function ClearVoiceFullScreen() {
         >
           {cv.active && !cv.movieMode ? 'Stop Clear Voice' : 'Start Clear Voice'}
         </Button>
+
+        <Divider />
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[16px] font-bold">ClearView</div>
+            <div className="text-[14px] text-text-dim leading-snug mt-0.5">
+              Keeps live captions on the lower half of your lenses so you can see the speaker&apos;s eyes clearly.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cv.clearView}
+            aria-label="Toggle ClearView"
+            onClick={() => toggleClearVoiceClearView()}
+            className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition-colors ${
+              cv.clearView
+                ? 'bg-emerald-500 border-emerald-400'
+                : 'bg-black/25 border-black/20'
+            }`}
+          >
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform ${
+                cv.clearView ? 'translate-x-7' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* Movie Mode (Dark-Theater Closed Captioning at Level 1) */}
@@ -891,28 +921,15 @@ function ClearVoiceFullScreen() {
 
         <Divider />
 
-        <div className="text-[18px] font-bold">Display Options</div>
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            variant={cv.clearView ? 'secondary' : 'ghost'}
-            size="default"
-            className="min-h-[48px]"
-            onClick={() => toggleClearVoiceClearView()}
-          >
-            Clear View: {cv.clearView ? 'ON' : 'OFF'}
-          </Button>
-          <Button
-            variant={cv.saveOnExit ? 'secondary' : 'ghost'}
-            size="default"
-            className="min-h-[48px]"
-            onClick={() => toggleClearVoiceSaveOnExit()}
-          >
-            Save on Exit: {cv.saveOnExit ? 'ON' : 'OFF'}
-          </Button>
-        </div>
-        <div className="text-[15px] text-text-dim leading-snug">
-          Clear View keeps captions on the lower half so you can see the speaker&apos;s eyes clearly.
-        </div>
+        <div className="text-[18px] font-bold">Transcript Options</div>
+        <Button
+          variant={cv.saveOnExit ? 'secondary' : 'ghost'}
+          size="default"
+          className="w-full min-h-[48px]"
+          onClick={() => toggleClearVoiceSaveOnExit()}
+        >
+          Save on Exit: {cv.saveOnExit ? 'ON' : 'OFF'}
+        </Button>
       </div>
 
       {/* Voice Commands */}
@@ -986,6 +1003,8 @@ function CopilotPhoneScreen() {
   const [flipped, setFlipped] = useState(false)
   const [showInstructions, setShowInstructions] = useState(false)
   const [draft, setDraft] = useState('')
+  const [userScrolledUp, setUserScrolledUp] = useState(false)
+  const feedRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const u1 = subscribeHubConfig(() => setPrefs(getHubPrefs()))
@@ -999,6 +1018,23 @@ function CopilotPhoneScreen() {
       u4()
     }
   }, [])
+
+  const outgoingEntries = conv.entries.filter((e) => e.speaker === 'me' && e.target)
+  const latestOutgoingKey = outgoingEntries.length > 0
+    ? `${outgoingEntries.length}|${outgoingEntries[outgoingEntries.length - 1]?.target ?? ''}`
+    : ''
+
+  useEffect(() => {
+    if (!conv.active) {
+      setUserScrolledUp(false)
+      return
+    }
+    if (userScrolledUp) return
+    const el = feedRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [conv.active, latestOutgoingKey, userScrolledUp])
 
   const activeLang = getCopilotLang()
   const activeMeta = getCopilotLangMeta(activeLang)
@@ -1075,8 +1111,8 @@ function CopilotPhoneScreen() {
         </Button>
       </div>
       <ul className="list-disc pl-4 space-y-1 text-[12px] text-white/80">
-        <li>Pick the other person&apos;s language (<strong>ES / RU / ZH</strong>) and tap <strong>Start</strong> — your glasses switch straight into live full-screen mode.</li>
-        <li><strong>When you speak English:</strong> Their translation appears in large print on your phone. Your glasses show <strong>YOU:</strong> (what was heard) and <strong>-&gt;</strong> (what was sent) so you can audit every line.</li>
+        <li>Pick the other person&apos;s language (<strong>ES / RU / ZH</strong>) and tap <strong>Start</strong> — your phone opens a full-screen live translation view and your glasses switch straight into live conversation mode.</li>
+        <li><strong>When you speak English:</strong> Each translated sentence streams onto the full phone screen so the other person can read at their own pace without lines disappearing. Tap <strong>✕</strong> at the top-right to stop and return to the app.</li>
         <li><strong>When they speak:</strong> Their English translation appears below on your glasses under <strong>THEM:</strong>.</li>
         <li><strong>Text Only is default</strong> for loud spaces. Toggle <strong>Speaker ON</strong> anytime to speak aloud (includes a 450 ms mic echo-gate so the glasses never loop the phone back).</li>
         <li>Use <strong>Flip 180°</strong> when setting the phone on a table. Swipe on the ring/temple to scroll, or double-tap / tap <strong>Stop</strong> / say <strong>&quot;Hey Omega, stop&quot;</strong> to exit.</li>
@@ -1084,201 +1120,271 @@ function CopilotPhoneScreen() {
     </div>
   ) : null
 
-  const handOffCard = (
-    <div className="rounded-xl border border-white/20 bg-black/50 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-nowrap">
-        <div className="min-w-0 flex flex-col justify-center">
-          <span className="text-[14px] font-bold tracking-wide leading-tight truncate">
-            {displayMeta.upper}
-          </span>
-          <span className="text-[11px] font-medium text-text-dim h-[16px] leading-[16px] whitespace-nowrap overflow-hidden text-ellipsis">
-            {busy
-              ? 'Translating…'
-              : tts.speaking
-                ? tts.engine === 'phone'
-                  ? '🔊 Speaking (Phone)'
-                  : '🔊 Speaking'
-                : conv.active
-                  ? conv.listening
-                    ? '● Live'
-                    : 'Connecting…'
-                  : 'Standby'}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+  const manualResultCard = !conv.active && latestManual && primaryText ? (
+    <div className="rounded-xl border border-white/20 bg-black/50 p-4 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-bold tracking-wide">{displayMeta.upper}</span>
+        <div className="flex items-center gap-1.5">
           <Button
-            variant={flipped ? 'highlight' : 'secondary'}
+            variant={tts.speaking ? 'danger' : 'secondary'}
             size="sm"
-            className="whitespace-nowrap"
-            onClick={() => setFlipped((v) => !v)}
+            disabled={!canSpeak && !tts.speaking}
+            onClick={() => {
+              if (tts.speaking) stopCopilotSpeech()
+              else handleReplay()
+            }}
           >
-            {flipped ? '⇅ Flipped' : '⇅ Flip 180°'}
+            {tts.speaking ? '■ Stop' : '🔊 Replay'}
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="whitespace-nowrap"
-            disabled={!primaryText && conv.entries.length === 0}
             onClick={() => {
               stopCopilotSpeech()
               clearLatestSpanish()
-              clearCopilotConversationHistory()
             }}
           >
             Clear
           </Button>
         </div>
       </div>
-
-      <div
-        className={`min-h-[170px] rounded-lg border border-white/15 bg-black/60 p-5 flex flex-col justify-center items-center text-center transition-transform duration-200 ${
-          flipped ? 'rotate-180' : ''
-        }`}
-      >
-        {primaryText ? (
-          <>
-            <div className="text-[30px] sm:text-[36px] font-bold leading-snug text-white break-words w-full">
-              {primaryText}
-            </div>
-            {prefs.copilotShowEnglishSub && subEnglish && (
-              <div className="mt-3 text-[14px] text-white/65 leading-snug">
-                {subEnglish}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="text-[15px] text-text-dim">
-            {conv.active ? '● Listening…' : 'Ready'}
-          </div>
-        )}
+      <div className="text-[24px] sm:text-[28px] font-bold leading-snug text-white break-words">
+        {primaryText}
       </div>
-
-      {(tts.autoplayBlocked || tts.lastError || conv.lastError) && (
-        <div className="text-[12px] text-amber-300 leading-snug">
-          {conv.lastError || tts.lastError || 'Tap Replay once to allow speaker audio.'}
-        </div>
+      {prefs.copilotShowEnglishSub && subEnglish && (
+        <div className="text-[13px] text-white/60 leading-snug">{subEnglish}</div>
       )}
+    </div>
+  ) : null
 
-      <div className="grid grid-cols-2 gap-2">
-        <Button
-          variant={tts.speaking ? 'danger' : 'secondary'}
-          size="default"
-          disabled={!canSpeak && !tts.speaking}
-          onClick={() => {
-            if (tts.speaking) stopCopilotSpeech()
-            else handleReplay()
+  if (conv.active) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#0a0a0c] text-white flex flex-col">
+        <div
+          className={`flex flex-col flex-1 min-h-0 transition-transform duration-200 ${
+            flipped ? 'rotate-180' : ''
+          }`}
+          style={{
+            paddingTop: 'max(12px, env(safe-area-inset-top))',
+            paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
           }}
         >
-          {tts.speaking ? '■ Stop Audio' : '🔊 Replay'}
-        </Button>
-        <Button
-          variant={prefs.copilotSpeakAloud ? 'highlight' : 'ghost'}
-          size="default"
-          onClick={handleToggleSpeaker}
-        >
-          {prefs.copilotSpeakAloud ? '🔊 Speaker: ON' : 'Speaker: OFF'}
-        </Button>
+          {/* Top Full-Screen Bar */}
+          <div className="flex items-center justify-between gap-2 px-3 pb-2.5 border-b border-white/15 shrink-0">
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold tracking-wide leading-tight truncate">
+                {displayMeta.upper}
+              </div>
+              <div className="text-[11px] font-medium text-white/65 leading-tight">
+                {busy
+                  ? 'Translating…'
+                  : tts.speaking
+                    ? tts.engine === 'phone'
+                      ? '🔊 Speaking (Phone)'
+                      : '🔊 Speaking'
+                    : conv.listening
+                      ? '● Live'
+                      : 'Connecting…'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                variant={flipped ? 'highlight' : 'secondary'}
+                size="sm"
+                className="whitespace-nowrap"
+                onClick={() => setFlipped((v) => !v)}
+              >
+                {flipped ? '⇅ Flipped' : '⇅ Flip'}
+              </Button>
+              <Button
+                variant={prefs.copilotSpeakAloud ? 'highlight' : 'ghost'}
+                size="sm"
+                className="whitespace-nowrap"
+                onClick={handleToggleSpeaker}
+              >
+                {prefs.copilotSpeakAloud ? '🔊 ON' : '🔇 OFF'}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={outgoingEntries.length === 0}
+                onClick={() => {
+                  stopCopilotSpeech()
+                  clearLatestSpanish()
+                  clearCopilotConversationHistory()
+                  setUserScrolledUp(false)
+                }}
+              >
+                Clear
+              </Button>
+              <button
+                type="button"
+                aria-label="Close full-screen translation"
+                onClick={() => void handleToggleConversation()}
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-[18px] font-bold text-white active:bg-white/20"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          {/* Full-Height Multi-Sentence Translation Stream (-20% font size for multi-sentence reading) */}
+          <div className="relative flex-1 min-h-0">
+            <div
+              ref={feedRef}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+                setUserScrolledUp(!nearBottom)
+              }}
+              className="h-full overflow-y-auto px-4 py-4 space-y-4"
+            >
+              {outgoingEntries.length > 0 ? (
+                outgoingEntries.map((entry, idx) => {
+                  const isLatest = idx === outgoingEntries.length - 1
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`pb-3.5 ${
+                        isLatest ? '' : 'border-b border-white/10'
+                      }`}
+                    >
+                      <div
+                        className={`text-[24px] sm:text-[28px] font-bold leading-snug break-words ${
+                          isLatest ? 'text-white' : 'text-white/75'
+                        }`}
+                      >
+                        {entry.target}
+                      </div>
+                      {prefs.copilotShowEnglishSub && entry.english && (
+                        <div className="mt-1.5 text-[13px] text-white/50 leading-snug">
+                          {entry.english}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center px-4">
+                  <div className="text-[20px] font-semibold text-white/75">
+                    {conv.listening ? '● Listening…' : 'Connecting…'}
+                  </div>
+                  <div className="mt-2 text-[13px] text-white/45">
+                    Speak English naturally — translations stream here in full screen.
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {userScrolledUp && outgoingEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUserScrolledUp(false)
+                  if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight
+                }}
+                className="absolute bottom-3 right-3 rounded-full bg-white/90 px-3 py-1.5 text-[12px] font-bold text-black shadow-lg"
+              >
+                ↓ Latest
+              </button>
+            )}
+          </div>
+
+          {/* Compact Bottom Bar */}
+          <div className="px-3 pt-2 border-t border-white/15 shrink-0 space-y-1.5">
+            {(tts.autoplayBlocked || tts.lastError || conv.lastError) && (
+              <div className="text-[12px] text-amber-300 leading-snug">
+                {conv.lastError || tts.lastError || 'Tap Replay once to allow speaker audio.'}
+              </div>
+            )}
+            <Button
+              variant={tts.speaking ? 'danger' : 'secondary'}
+              size="default"
+              className="w-full min-h-[44px]"
+              disabled={!canSpeak && !tts.speaking}
+              onClick={() => {
+                if (tts.speaking) stopCopilotSpeech()
+                else handleReplay()
+              }}
+            >
+              {tts.speaking ? '■ Stop Audio' : '🔊 Replay Latest'}
+            </Button>
+          </div>
+        </div>
       </div>
-    </div>
-  )
+    )
+  }
 
   return (
     <div className="space-y-3">
-      {/* LIVE MODE: Hand-Off Card right at the top for immediate use */}
-      {conv.active ? (
-        <>
-          <div className="flex items-center justify-between gap-2">
+      {/* STANDBY: Compact Start Controls (full-screen opens on Start) */}
+      <div className="rounded-xl border border-white/20 bg-black/35 p-3.5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[16px] font-bold">Conversation Mode</div>
+          <Button
+            variant={showInstructions ? 'highlight' : 'ghost'}
+            size="sm"
+            onClick={() => setShowInstructions((v) => !v)}
+          >
+            Instructions
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-black/30 p-2.5">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-text-dim">Me</div>
+            <div className="text-[15px] font-semibold text-white mt-0.5">English</div>
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-text-dim">Them</div>
+            <div className="flex gap-1 mt-0.5">
+              {COPILOT_LANGS.map((lang) => (
+                <Button
+                  key={lang.id}
+                  variant={activeLang === lang.id ? 'highlight' : 'ghost'}
+                  size="sm"
+                  onClick={() => setCopilotConversationLang(lang.id)}
+                >
+                  {lang.short}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <Button
+          variant="highlight"
+          size="default"
+          className="w-full min-h-[48px] text-[16px] font-bold"
+          onClick={() => void handleToggleConversation()}
+        >
+          ▶ Start Conversation ({activeMeta.name})
+        </Button>
+
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+          <div className="text-[13px] font-medium">
+            Output: {prefs.copilotSpeakAloud ? 'Text + Speaker' : 'Text Only'}
+          </div>
+          <div className="flex items-center gap-1.5">
             <Button
-              variant="danger"
-              size="default"
-              className="flex-1 min-h-[44px] font-bold"
-              onClick={() => void handleToggleConversation()}
-            >
-              ■ Stop Conversation ({activeMeta.short})
-            </Button>
-            <Button
-              variant={showInstructions ? 'highlight' : 'ghost'}
+              variant={prefs.copilotSpeakAloud ? 'highlight' : 'secondary'}
               size="sm"
-              onClick={() => setShowInstructions((v) => !v)}
+              onClick={handleToggleSpeaker}
             >
-              Instructions
+              {prefs.copilotSpeakAloud ? '🔊 Speaker ON' : 'Speaker OFF'}
             </Button>
-          </div>
-          {instructionsPanel}
-          {handOffCard}
-        </>
-      ) : (
-        <>
-          {/* STANDBY: Compact Start Controls */}
-          <div className="rounded-xl border border-white/20 bg-black/35 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-[16px] font-bold">Conversation Mode</div>
-              <Button
-                variant={showInstructions ? 'highlight' : 'ghost'}
-                size="sm"
-                onClick={() => setShowInstructions((v) => !v)}
-              >
-                Instructions
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-black/30 p-2.5">
-              <div>
-                <div className="text-[11px] uppercase tracking-wider text-text-dim">Me</div>
-                <div className="text-[15px] font-semibold text-white mt-0.5">English</div>
-              </div>
-              <div>
-                <div className="text-[11px] uppercase tracking-wider text-text-dim">Them</div>
-                <div className="flex gap-1 mt-0.5">
-                  {COPILOT_LANGS.map((lang) => (
-                    <Button
-                      key={lang.id}
-                      variant={activeLang === lang.id ? 'highlight' : 'ghost'}
-                      size="sm"
-                      onClick={() => setCopilotConversationLang(lang.id)}
-                    >
-                      {lang.short}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
             <Button
-              variant="highlight"
-              size="default"
-              className="w-full min-h-[48px] text-[16px] font-bold"
-              onClick={() => void handleToggleConversation()}
+              variant="ghost"
+              size="sm"
+              onClick={() => updateHubPrefs({ copilotShowEnglishSub: !prefs.copilotShowEnglishSub })}
             >
-              ▶ Start ({activeMeta.name})
+              {prefs.copilotShowEnglishSub ? 'Sub: ON' : 'Sub: OFF'}
             </Button>
-
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-              <div className="text-[13px] font-medium">
-                Output: {prefs.copilotSpeakAloud ? 'Text + Speaker' : 'Text Only'}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant={prefs.copilotSpeakAloud ? 'highlight' : 'secondary'}
-                  size="sm"
-                  onClick={handleToggleSpeaker}
-                >
-                  {prefs.copilotSpeakAloud ? '🔊 Speaker ON' : 'Speaker OFF'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => updateHubPrefs({ copilotShowEnglishSub: !prefs.copilotShowEnglishSub })}
-                >
-                  {prefs.copilotShowEnglishSub ? 'Sub: ON' : 'Sub: OFF'}
-                </Button>
-              </div>
-            </div>
           </div>
-          {instructionsPanel}
-          {handOffCard}
-        </>
-      )}
+        </div>
+      </div>
+      {instructionsPanel}
+      {manualResultCard}
 
       {/* Live Audit Log */}
       {conv.entries.length > 0 && (

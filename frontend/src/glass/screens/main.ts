@@ -1,4 +1,5 @@
 import { HOSTED_MODULE_INFO, getHostedGuidance, isHostedUnlinkedModule, type HostedUnlinkedModuleId } from '../../hostedModules'
+import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { store } from '../../store'
 import { line } from '../theme'
 import type { AppSnapshot, AppActions } from '../shared'
@@ -411,11 +412,28 @@ function labelForHubModule(id: HubModuleId, termCount: number): string {
   }
 }
 
+let exitHubInFlight = false
+function triggerExitOm3gaHub(): void {
+  if (exitHubInFlight) return
+  exitHubInFlight = true
+  shadeOpen = false
+  shadeTabArmed = false
+  void waitForEvenAppBridge()
+    .then((bridge) => bridge.shutDownPageContainer(1))
+    .catch(() => {})
+    .finally(() => {
+      setTimeout(() => {
+        exitHubInFlight = false
+      }, 600)
+    })
+}
+
 type RootHubEntry =
   | { kind: 'home' }
   | { kind: 'category'; catId: HubCategoryId; title: string; members: HubModuleId[] }
   | { kind: 'module'; modId: HubModuleId }
   | { kind: 'advanced' }
+  | { kind: 'exit' }
 
 function getVisibleCategoryMembers(catId: HubCategoryId): HubModuleId[] {
   const vis = getVisibleHubModules()
@@ -434,6 +452,7 @@ function buildRootHubEntries(): RootHubEntry[] {
     return [
       { kind: 'home' },
       ...vis.map((modId): RootHubEntry => ({ kind: 'module', modId })),
+      { kind: 'exit' },
     ]
   }
 
@@ -456,6 +475,7 @@ function buildRootHubEntries(): RootHubEntry[] {
     entries.push({ kind: 'module', modId })
   }
 
+  entries.push({ kind: 'exit' })
   return entries
 }
 
@@ -591,6 +611,9 @@ function renderHubMenu(highlightedIndex: number, termCount: number) {
       }
       if (entry.kind === 'advanced') {
         return sel ? '[● SETTINGS]' : ' ● SETTINGS'
+      }
+      if (entry.kind === 'exit') {
+        return sel ? '[● EXIT]' : ' ● EXIT'
       }
       const lbl = labelForHubModule(entry.modId, termCount)
       return sel ? `[● ${lbl}]` : ` ● ${lbl}`
@@ -1038,6 +1061,12 @@ registerGlassesVoiceBridge((cmd) => {
   if (cmd.screen === 'hub') {
     activeCategory = null
     currentView = 'hub'
+    return
+  }
+  if (cmd.screen === 'exit-hub') {
+    if (isClearVoiceActive()) void stopClearVoice()
+    if (isCopilotConversationActive()) void stopCopilotConversation()
+    triggerExitOm3gaHub()
     return
   }
   if (cmd.screen === 'voice-commands') {
@@ -1698,8 +1727,8 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
   const clockTile = renderHomeClockTile(parts, bLvl)
   if (!clockTile) return null
 
-  const topText = 'OM3GA HUB'
-  const topX = centeredX(topText)
+  const topText = homeFavIndex === -2 ? '[OM3GA HUB Dashboard]' : ' OM3GA HUB Dashboard'
+  const topX = centeredX('[OM3GA HUB Dashboard]')
   const dateX = centeredX(dateStr.replace(/\d/g, '8'))
   const statusX = centeredX(statusStr.replace(/\d/g, '8').replace(/Offline/g, 'Online'))
   const favX = fav.baseX
@@ -1727,7 +1756,7 @@ function renderHomeTextFallback() {
   const statusStr = bat ? `${bat} ${conn}` : conn
   const fav = buildHomeFavoritesParts()
   const lines = [
-    line(centerHomePxLine('OM3GA HUB')),
+    line(centerHomePxLine(homeFavIndex === -2 ? '[OM3GA HUB Dashboard]' : 'OM3GA HUB Dashboard')),
     line(' '),
     line(centerHomePxLine(formatHomeTimeParts(now).full)),
     line(' '),
@@ -3075,8 +3104,35 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       shadeTabArmed = false
     }
     if ((action as { type?: string }).type === 'SINGLE_TAP') {
+      if (isWithinCancelCooldown()) return nav
       const sc = getHubPrefs().singleTapAction
-      if (sc === 'off' || isWithinCancelCooldown()) return nav
+      if (currentView === 'home' && !shadeOpen) {
+        if (homeFavIndex === -2 || sc === 'off') {
+          setCustomVoiceIntent(null)
+          const favs = getFilledHomeFavorites()
+          if (homeFavIndex >= 0 && homeFavIndex < favs.length) {
+            const pickedFav = favs[homeFavIndex]!
+            if (pickedFav === 'clearvoice') {
+              void startClearVoice()
+              return { ...nav }
+            }
+            if (pickedFav !== 'none') {
+              launchedFromHome = true
+              activeCategory = null
+              const nextIdx = openModuleScreen(pickedFav, snapshot.sessions.length)
+              return { ...nav, highlightedIndex: nextIdx }
+            }
+          }
+          launchedFromHome = false
+          activeCategory = null
+          homeFavIndex = -1
+          currentView = 'hub'
+          const entries = buildRootHubEntries()
+          const startIdx = entries.length > 1 && entries[0]?.kind === 'home' ? 1 : 0
+          return { ...nav, highlightedIndex: startIdx }
+        }
+      }
+      if (sc === 'off') return nav
       if (sc === 'home') {
         activeCategory = null
         currentView = 'home'
@@ -3489,23 +3545,41 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
     if (currentView === 'home') {
       const favs = getFilledHomeFavorites()
       if (favs.length === 0) {
-        homeFavIndex = -1
+        if (homeFavIndex >= 0) homeFavIndex = -1
       } else if (homeFavIndex >= favs.length) {
         homeFavIndex = favs.length - 1
       }
       if (action.type === 'HIGHLIGHT_MOVE') {
-        if (favs.length === 0) return nav
         const dir = applyScrollDirection(action.direction)
         if (dir === 'down') {
-          homeFavIndex = homeFavIndex < 0 ? 0 : Math.min(favs.length - 1, homeFavIndex + 1)
+          if (homeFavIndex === -2) {
+            homeFavIndex = -1
+          } else if (favs.length > 0) {
+            homeFavIndex = homeFavIndex < 0 ? 0 : Math.min(favs.length - 1, homeFavIndex + 1)
+          }
         } else {
-          homeFavIndex = homeFavIndex <= 0 ? -1 : homeFavIndex - 1
+          if (homeFavIndex > 0) {
+            homeFavIndex = homeFavIndex - 1
+          } else if (homeFavIndex === 0) {
+            homeFavIndex = -1
+          } else if (homeFavIndex === -1) {
+            homeFavIndex = -2
+          }
         }
         return { ...nav }
       }
       if (action.type === 'SELECT_HIGHLIGHTED') {
         if (isWithinCancelCooldown()) return nav
         setCustomVoiceIntent(null)
+        if (homeFavIndex === -2) {
+          launchedFromHome = false
+          activeCategory = null
+          homeFavIndex = -1
+          currentView = 'hub'
+          const entries = buildRootHubEntries()
+          const startIdx = entries.length > 1 && entries[0]?.kind === 'home' ? 1 : 0
+          return { ...nav, highlightedIndex: startIdx }
+        }
         if (homeFavIndex >= 0 && homeFavIndex < favs.length) {
           const pickedFav = favs[homeFavIndex]!
           if (pickedFav === 'none') return { ...nav }
@@ -3518,12 +3592,12 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
           const nextIdx = openModuleScreen(pickedFav, snapshot.sessions.length)
           return { ...nav, highlightedIndex: nextIdx }
         }
-        launchedFromHome = false
-        activeCategory = null
-        currentView = 'hub'
-        const entries = buildRootHubEntries()
-        const startIdx = entries.length > 1 && entries[0]?.kind === 'home' ? 1 : 0
-        return { ...nav, highlightedIndex: startIdx }
+        triggerExitOm3gaHub()
+        return { ...nav }
+      }
+      if (action.type === 'GO_BACK') {
+        triggerExitOm3gaHub()
+        return { ...nav }
       }
       return nav
     }
@@ -3560,6 +3634,10 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
           activeCategory = null
           currentView = 'advanced'
           return { ...nav, highlightedIndex: 1 }
+        }
+        if (entry.kind === 'exit') {
+          triggerExitOm3gaHub()
+          return { ...nav }
         }
         if (entry.kind === 'category') {
           launchedFromHome = false

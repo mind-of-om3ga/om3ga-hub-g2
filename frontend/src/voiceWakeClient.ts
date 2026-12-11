@@ -35,6 +35,7 @@ import {
 export type VoiceWakeTargetScreen =
   | { screen: 'home' }
   | { screen: 'hub' }
+  | { screen: 'exit-hub' }
   | { screen: 'voice-commands' }
   | { screen: 'grok' }
   | { screen: 'o3' }
@@ -61,6 +62,7 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   '── NAVIGATION & SCREENS ──',
   'Go home / Home screen (clock)',
   'Go to dashboard / Open hub',
+  'Exit / Exit Omega Hub (return to Even Realities)',
   'Open widgets / Close widgets',
   'List all voice commands',
   'Cancel / Never mind',
@@ -840,6 +842,14 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     )
   ) {
     glassesBridge?.({ screen: 'hub' })
+    return true
+  }
+  if (
+    /^(?:(?:exit|close|quit|leave)\s+(?:the\s+)?(?:om3ga|omega)(?:\s+hub)?|(?:exit|close|quit)\s+(?:the\s+)?(?:hub|app)|(?:exit|return|go\s+back|back)\s+to\s+even(?:\s+realities)?|even\s+realities|exit)$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'exit-hub' })
     return true
   }
   if (
