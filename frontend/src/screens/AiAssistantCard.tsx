@@ -296,33 +296,42 @@ export function AiAssistantCard({
             {sessions.slice(0, 10).map((s) => (
               <div
                 key={s.id}
-                className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/25 px-2.5 py-2"
+                className="rounded border border-white/10 bg-black/25 px-2.5 py-2 space-y-2"
               >
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">{s.title}</div>
                   <div className="text-[11px] text-text-dim truncate">
                     {s.providerLabel ? `${s.providerLabel} · ` : ''}
                     {s.model} · {s.turnCount} turn{s.turnCount === 1 ? '' : 's'}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/10">
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
                     onClick={() => {
                       const saved = ensureAiSessionMdFile(s)
                       if (onOpenMdFiles) onOpenMdFiles('ai', saved.id)
-                      else void shareMdFile(saved)
                     }}
                   >
-                    Open .md
+                    Open
+                  </Button>
+                  <Button
+                    variant="highlight"
+                    size="sm"
+                    onClick={() => {
+                      const saved = ensureAiSessionMdFile(s)
+                      void shareMdFile(saved)
+                    }}
+                  >
+                    Share / Save
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => void deleteGrokSession(s.id)}
                   >
-                    ✕
+                    Delete
                   </Button>
                 </div>
               </div>

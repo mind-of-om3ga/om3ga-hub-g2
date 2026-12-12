@@ -137,40 +137,38 @@ export function VoiceNotesCard({
             {notes.map((n) => (
               <div
                 key={n.id}
-                className="rounded border border-white/10 bg-black/25 px-3 py-2.5 space-y-1"
+                className="rounded border border-white/10 bg-black/25 px-3 py-2.5 space-y-2"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-bold truncate">{n.subject || 'Note'}</div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
-                        void shareMdFile(saved)
-                      }}
-                    >
-                      Share .md
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
-                        void copyMdText(saved.content)
-                        setRefreshMsg('Copied note Markdown')
-                        setTimeout(() => setRefreshMsg(null), 2200)
-                      }}
-                    >
-                      Copy
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void handleDelete(n.id)}>
-                      ✕
-                    </Button>
-                  </div>
-                </div>
+                <div className="text-xs font-bold truncate">{n.subject || 'Note'}</div>
                 <div className="text-xs text-text-dim whitespace-pre-wrap leading-snug">
                   {n.body}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/10">
+                  <Button
+                    variant="highlight"
+                    size="sm"
+                    onClick={() => {
+                      const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
+                      void shareMdFile(saved)
+                    }}
+                  >
+                    Share / Save
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      const saved = saveNoteAsMd({ id: n.id, subject: n.subject, body: n.body, ts: n.ts })
+                      void copyMdText(saved.content)
+                      setRefreshMsg('Copied note Markdown')
+                      setTimeout(() => setRefreshMsg(null), 2200)
+                    }}
+                  >
+                    Copy
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => void handleDelete(n.id)}>
+                    Delete
+                  </Button>
                 </div>
               </div>
             ))}

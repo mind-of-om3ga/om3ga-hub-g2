@@ -603,20 +603,20 @@ function renderHubMenu(highlightedIndex: number, termCount: number) {
     ...entries.map((entry, i) => {
       const sel = i === idx
       if (entry.kind === 'home') {
-        return sel ? '[● HOME]' : ' ● HOME'
+        return sel ? '[› HOME]' : ' › HOME'
       }
       if (entry.kind === 'category') {
         const lbl = formatCategoryRootLabel(entry.catId, entry.title)
         return sel ? `[▸ ${lbl}]` : ` ▸ ${lbl}`
       }
       if (entry.kind === 'advanced') {
-        return sel ? '[● SETTINGS]' : ' ● SETTINGS'
+        return sel ? '[› SETTINGS]' : ' › SETTINGS'
       }
       if (entry.kind === 'exit') {
-        return sel ? '[● EXIT]' : ' ● EXIT'
+        return sel ? '[› EXIT]' : ' › EXIT'
       }
       const lbl = labelForHubModule(entry.modId, termCount)
-      return sel ? `[● ${lbl}]` : ` ● ${lbl}`
+      return sel ? `[› ${lbl}]` : ` › ${lbl}`
     }),
     `  v${OM3GA_CONFIG.version}`,
   ]
@@ -660,7 +660,7 @@ function renderCategoryView(highlightedIndex: number, termCount: number) {
       lines.push(line(sel ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB'))
     } else {
       const modId = members[i - 1]!
-      const lbl = truncate(`● ${labelForHubModule(modId, termCount)}`, sel ? 39 : 41)
+      const lbl = truncate(`› ${labelForHubModule(modId, termCount)}`, sel ? 39 : 41)
       lines.push(line(sel ? `[${lbl}]` : ` ${lbl}`))
     }
   }
@@ -756,7 +756,7 @@ function renderTerminalsList(snapshot: AppSnapshot, highlightedIndex: number) {
       lines.push(line(isSel ? `[${b}]` : ` ${b}`))
     } else {
       const s = sessions.at(itemIdx - 1)!
-      const dot = s.busy ? '◐' : '●'
+      const dot = s.busy ? '◐' : '›'
       const label = truncate(`${dot} ${s.title}`, isSel ? 39 : 41)
       lines.push(line(isSel ? `[${label}]` : ` ${label}`))
     }
@@ -797,8 +797,8 @@ function renderSpanishView(highlightedIndex: number) {
   const actions = [
     '‹ BACK TO OM3GA HUB',
     langLabel,
-    `● LISTEN (${meta.upper} -> EN)`,
-    `● HOW DO I SAY... (EN -> ${meta.short})`,
+    `› LISTEN (${meta.upper} -> EN)`,
+    `› HOW DO I SAY... (EN -> ${meta.short})`,
   ]
   const idx = Math.max(0, Math.min(highlightedIndex, actions.length - 1))
   const hdr = fitHeader(`◆ CO-PILOT · ${meta.short}`, headerStatus())
@@ -863,7 +863,7 @@ function renderHeadlineList(
     if (itemIdx === 0) {
       lines.push(line(isSel ? '[‹ ALL TERMINALS]' : ' ‹ ALL TERMINALS'))
     } else if (itemIdx === 1) {
-      lines.push(line(isSel ? '[● 2TAP TO TALK]' : ' ● 2TAP TO TALK'))
+      lines.push(line(isSel ? '[› 2TAP TO TALK]' : ' › 2TAP TO TALK'))
     } else {
       const msg = reversed.at(itemIdx - 2)!
       const label = truncate(
@@ -945,7 +945,7 @@ function renderConversationThread(thread: SmsThread, errMsg?: string | null) {
     : threadScrollOffset > 0
       ? `[‹ 2TAP: GO BACK] · ↑↓${posTag}`
       : threadReplyArmed
-        ? `[● 2TAP: VOICE REPLY] · ↑ ${maxScroll > 0 ? 'history' : 'back'}`
+        ? `[2TAP: VOICE REPLY] · ↑ ${maxScroll > 0 ? 'history' : 'back'}`
         : `[‹ 2TAP: GO BACK] · ↓ reply`
 
   const hdr = fitHeader(
@@ -1170,7 +1170,7 @@ function buildShadeModel(widgets: ShadeWidgetId[]): {
       items.push({ label: `◂ CLEAR VOICE ${posTag} · 2TAP NEXT ▸`, kind: 'cycle-widget' })
     }
     items.push(
-      { label: '● START CLEAR VOICE', kind: 'cv-start' },
+      { label: '› START CLEAR VOICE', kind: 'cv-start' },
       { label: '(▴ CLOSE WIDGET)', kind: 'roll-up' }
     )
     return { headerLeft, infoLines, items }
@@ -1231,7 +1231,7 @@ function buildShadeModel(widgets: ShadeWidgetId[]): {
       })
     }
     items.push(
-      { label: '● OPEN FULL CALENDAR', kind: 'cal-open' },
+      { label: '› OPEN FULL CALENDAR', kind: 'cal-open' },
       { label: '(▴ CLOSE WIDGET)', kind: 'roll-up' }
     )
     return { headerLeft, infoLines, items }
@@ -1253,7 +1253,7 @@ function buildShadeModel(widgets: ShadeWidgetId[]): {
   }
   items.push(
     { label: '↻ REFRESH PRICES', kind: 'crypto-refresh' },
-    { label: '● OPEN FULL CRYPTO', kind: 'crypto-open' },
+    { label: '› OPEN FULL CRYPTO', kind: 'crypto-open' },
     { label: '(▴ CLOSE WIDGET)', kind: 'roll-up' }
   )
   return { headerLeft, infoLines, items }
@@ -1897,7 +1897,7 @@ function buildClearVoiceMultiRows(): { layoutKey: string; rows: ClearVoiceRowSpe
     ? '❄ PAUSED'
     : cv.transcribing
       ? '◐ CLEAR VOICE'
-      : '● CLEAR VOICE') + offlineSuffix
+      : '◆ CLEAR VOICE') + offlineSuffix
   const VISIBLE = 8
   const TOP_Y = 32
   const ROW_H = 28
@@ -2046,7 +2046,7 @@ function renderClearVoiceScreen() {
     ? `❄ PAUSED`
     : cv.transcribing
       ? `◐ CLEAR VOICE`
-      : `● CLEAR VOICE`
+      : `◆ CLEAR VOICE`
   const VISIBLE = 8
   const lines = [line(fitHeader(leftHdr, currentClock()))]
   if (allLines.length === 0) {
@@ -2155,17 +2155,17 @@ function renderO3View() {
         ? `[← 2tap: ${o3BackTxt}] · swipe up: p.` + String(pageCount)
         : `[← 2tap: ${o3BackTxt}] · swipe up: speak`
   } else if (!turn || pageCount <= 1) {
-    footer = '[● 2tap: speak] · swipe dn: exit'
+    footer = '[2tap: speak] · swipe dn: exit'
   } else if (pNum === 1) {
-    footer = '[● 2tap: speak] · swipe dn: page 2'
+    footer = '[2tap: speak] · swipe dn: page 2'
   } else if (pNum < pageCount) {
     footer =
-      '[● 2tap: speak] · up: p.' +
+      '[2tap: speak] · up: p.' +
       String(pNum - 1) +
       ' · dn: p.' +
       String(pNum + 1)
   } else {
-    footer = '[● 2tap: speak] · up: p.' + String(pNum - 1) + ' · dn: exit'
+    footer = '[2tap: speak] · up: p.' + String(pNum - 1) + ' · dn: exit'
   }
 
   lines.push(line(footer, 'meta'))
@@ -2186,7 +2186,7 @@ function renderAiProviderPicker(highlightedIndex: number) {
     } else {
       const slot = wired[i - 1]!
       const name = getAiSlotDisplayName(slot).toUpperCase()
-      const row = truncate(`● ${name}`, isSel ? 39 : 41)
+      const row = truncate(`› ${name}`, isSel ? 39 : 41)
       lines.push(line(isSel ? `[${row}]` : ` ${row}`))
     }
   }
@@ -2284,13 +2284,13 @@ function renderGrokChatDetail() {
       ? '[‹ 2tap: all grok chats] · up: read · dn: del'
       : '[‹ 2tap: all grok chats] · swipe up: read'
   } else if (!pages || pageCount <= 1) {
-    footer = '[● 2tap: ask follow-up] · swipe dn: chats'
+    footer = '[2tap: ask follow-up] · swipe dn: chats'
   } else if (pNum === 1) {
-    footer = '[● 2tap: ask follow-up] · swipe dn: page 2'
+    footer = '[2tap: ask follow-up] · swipe dn: page 2'
   } else if (pNum < pageCount) {
-    footer = `[● 2tap: ask follow-up] · up: p.${pNum - 1} · dn: p.${pNum + 1}`
+    footer = `[2tap: ask follow-up] · up: p.${pNum - 1} · dn: p.${pNum + 1}`
   } else {
-    footer = `[● 2tap: ask follow-up] · up: p.${pNum - 1} · dn: chats`
+    footer = `[2tap: ask follow-up] · up: p.${pNum - 1} · dn: chats`
   }
 
   lines.push(line(footer, 'meta'))
@@ -2327,10 +2327,10 @@ function renderEmailView(highlightedIndex: number) {
       : onBack
         ? '[‹ 2tap: back to inbox] · up: read'
         : pageCount <= 1
-          ? '[● 2tap: voice reply] · swipe dn: back'
+          ? '[2tap: voice reply] · swipe dn: back'
           : pNum < pageCount
-            ? `[● 2tap: voice reply] · dn: p.${pNum + 1}`
-            : `[● 2tap: voice reply] · dn: inbox`
+            ? `[2tap: voice reply] · dn: p.${pNum + 1}`
+            : `[2tap: voice reply] · dn: inbox`
     lines.push(line(footer, 'meta'))
     return { lines }
   }
@@ -2379,7 +2379,7 @@ function renderEmailView(highlightedIndex: number) {
       lines.push(line(sel ? `[${b}]` : ` ${b}`))
     } else {
       const a = accts[i - 1]!
-      const lbl = truncate(`● ${a.email || a.label}`, sel ? 39 : 41)
+      const lbl = truncate(`› ${a.email || a.label}`, sel ? 39 : 41)
       lines.push(line(sel ? `[${lbl}]` : ` ${lbl}`))
     }
   }
@@ -2493,7 +2493,7 @@ function renderCryptoView(highlightedIndex: number) {
     } else if (row.kind === 'portfolio-toggle') {
       const arrow = cryptoPortfolioOpen ? '▲' : '▼'
       const totStr = pSum.hasSources ? formatUsdTotal(pSum.totalUsd) : '$0'
-      const pTxt = truncate(`● PORTFOLIO: ${totStr} ${arrow}`, sel ? 39 : 41)
+      const pTxt = truncate(`› PORTFOLIO: ${totStr} ${arrow}`, sel ? 39 : 41)
       lines.push(line(sel ? `[${pTxt}]` : ` ${pTxt}`))
     } else if (row.kind === 'portfolio-empty') {
       const emptyTxt = truncate('▸ Add Kraken/Nexo in Even App', sel ? 39 : 41)
@@ -2515,14 +2515,14 @@ function renderCryptoView(highlightedIndex: number) {
       const refTxt = isCryptoBusy() ? '◐ REFRESHING PRICES…' : '↻ REFRESH LIVE PRICES'
       lines.push(line(sel ? `[${refTxt}]` : ` ${refTxt}`))
     } else if (row.kind === 'settings') {
-      lines.push(line(sel ? '[● OPEN CRYPTO SETTINGS]' : ' ● OPEN CRYPTO SETTINGS'))
+      lines.push(line(sel ? '[› OPEN CRYPTO SETTINGS]' : ' › OPEN CRYPTO SETTINGS'))
     } else if (row.kind === 'coin') {
       const q = getCoinQuote(row.symbol)
       const pTxt = formatPriceShort(q?.price)
       const pctTxt = formatPctShort(q?.pct24h)
       const symPad = row.symbol.padEnd(5, ' ')
       const rowTxt = truncate(
-        `● ${symPad} ${pTxt.padEnd(9, ' ')} ${pctTxt}`.trimEnd(),
+        `› ${symPad} ${pTxt.padEnd(9, ' ')} ${pctTxt}`.trimEnd(),
         sel ? 39 : 41
       )
       lines.push(line(sel ? `[${rowTxt}]` : ` ${rowTxt}`))
@@ -2564,7 +2564,7 @@ function buildDriveNavIdleRows(): DriveNavMenuRow[] {
 const ACTIVE_NAV_ACTIONS = [
   '‹ HUB MENU (KEEP NAV)',
   '✕ END NAVIGATION',
-  '● VOICE DESTINATION',
+  '› VOICE DESTINATION',
   '↻ RECALCULATE ROUTE',
 ] as const
 
@@ -2583,9 +2583,9 @@ function buildCalendarDetailActions(ev: CalendarEvent): Array<{ id: 'back' | 'na
 
 function formatRangeSelectorRow(): string {
   const r = getCalendarRange()
-  const d = r === 'day' ? '● DAY' : '○ DAY'
-  const w = r === 'week' ? '● WEEK' : '○ WEEK'
-  const m = r === 'month' ? '● MONTH' : '○ MONTH'
+  const d = r === 'day' ? '✓ DAY' : '○ DAY'
+  const w = r === 'week' ? '✓ WEEK' : '○ WEEK'
+  const m = r === 'month' ? '✓ MONTH' : '○ MONTH'
   return `VIEW: ${d}  ${w}  ${m}`
 }
 
@@ -2777,7 +2777,7 @@ function renderDriveNavView(highlightedIndex: number) {
     const item = idleRows[i]!
     let txt = ''
     if (item.kind === 'back') txt = '‹ BACK TO OM3GA HUB'
-    else if (item.kind === 'voice') txt = '● SPEAK DESTINATION'
+    else if (item.kind === 'voice') txt = '› SPEAK DESTINATION'
     else if (item.kind === 'place') txt = truncate(`★ ${item.label.toUpperCase()}`, isSel ? 39 : 41)
     else if (item.kind === 'recent') txt = truncate(`↺ ${item.label}`, isSel ? 39 : 41)
     lines.push(line(isSel ? `[${txt}]` : ` ${txt}`))
@@ -2799,10 +2799,10 @@ function renderAdvancedView(highlightedIndex: number) {
   const hdr = fitHeader('◆ ADVANCED', currentClock())
   const rows = [
     idx === 0 ? '[‹ BACK TO OM3GA HUB]' : ' ‹ BACK TO OM3GA HUB',
-    idx === 1 ? '[● CRYPTO SETTINGS]' : ' ● CRYPTO SETTINGS',
+    idx === 1 ? '[› CRYPTO SETTINGS]' : ' › CRYPTO SETTINGS',
     idx === 2
-      ? `[● CONNECTION OVERRIDES: ${ovTag}]`
-      : ` ● CONNECTION OVERRIDES: ${ovTag}`,
+      ? `[› CONNECTION OVERRIDES: ${ovTag}]`
+      : ` › CONNECTION OVERRIDES: ${ovTag}`,
     '',
     '  Phone UI: Open Even App -> OM3GA Hub',
     '  to reorder Hub, add custom cryptos,',
@@ -2823,7 +2823,7 @@ function renderAdvCryptoView(highlightedIndex: number) {
     ...catalog.map((c, i) => {
       const sel = idx === i + 1
       const on = isCryptoSymbolEnabled(c.symbol)
-      const txt = `${on ? '●' : '○'} ${c.symbol} (${c.name}): ${on ? 'ON' : 'OFF'}`
+      const txt = `${on ? '✓' : '○'} ${c.symbol} (${c.name}): ${on ? 'ON' : 'OFF'}`
       const clean = truncate(txt, sel ? 39 : 41)
       return sel ? `[${clean}]` : ` ${clean}`
     }),
@@ -2858,12 +2858,12 @@ function renderAdvConnView(highlightedIndex: number) {
     line(idx === 0 ? '[‹ BACK TO ADVANCED]' : ' ‹ BACK TO ADVANCED'),
     line(
       idx === 1
-        ? `[● ENABLE OVERRIDES: ${enabled ? 'ON' : 'OFF'}]`
-        : ` ● ENABLE OVERRIDES: ${enabled ? 'ON' : 'OFF'}`
+        ? `[› ENABLE OVERRIDES: ${enabled ? 'ON' : 'OFF'}]`
+        : ` › ENABLE OVERRIDES: ${enabled ? 'ON' : 'OFF'}`
     ),
   ]
   if (enabled) {
-    const modeRow = truncate(`● MODE: ${getDetailedOverrideLabel()}`, idx === 2 ? 39 : 41)
+    const modeRow = truncate(`› MODE: ${getDetailedOverrideLabel()}`, idx === 2 ? 39 : 41)
     lines.push(line(idx === 2 ? `[${modeRow}]` : ` ${modeRow}`))
     lines.push(line('  Phone Only: local AI for weak cell.'))
     lines.push(line('  Server Only: saves phone RAM/batt.'))

@@ -160,7 +160,7 @@ export function SavedMdFilesCard({
 
   function handleDownload(file: SavedMdFile) {
     const ok = downloadMdFile(file)
-    flash(ok ? `Downloaded ${file.filename}` : 'Download blocked — tap Share / Save to Files or Copy')
+    flash(ok ? `Downloaded ${file.filename}` : 'Download blocked — tap Share / Save or Copy')
   }
 
   function handleDelete(id: string) {
@@ -203,7 +203,7 @@ export function SavedMdFilesCard({
               className="min-h-[46px] font-bold"
               onClick={() => void handleShare(activeFile)}
             >
-              Share / Save to Files
+              Share / Save
             </Button>
             <Button
               variant="secondary"
@@ -236,7 +236,7 @@ export function SavedMdFilesCard({
           )}
 
           <div className="text-[11px] text-text-dim leading-snug">
-            Tap <strong>Share / Save to Files</strong> to AirDrop, Save to Files, Text, or Email this <span className="font-mono">.md</span> file directly from your phone.
+            Tap <strong>Share / Save</strong> to AirDrop, Save to Files, Text, or Email this <span className="font-mono">.md</span> file directly from your phone.
           </div>
 
           <pre className="w-full max-h-[55vh] overflow-auto rounded-lg border border-black/15 bg-white/80 p-3 text-[12px] font-mono leading-relaxed text-black whitespace-pre-wrap break-words select-text">
@@ -394,7 +394,7 @@ export function SavedMdFilesCard({
                       size="sm"
                       onClick={() => void handleShare(file)}
                     >
-                      Share / Files
+                      Share / Save
                     </Button>
                     <Button
                       variant="ghost"

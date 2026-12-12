@@ -199,16 +199,23 @@ Open **OM3GA HUB -> Advanced App Configuration -> Calendar**:
 ## 9. Voice Notes, Saved Files (.md) & Markdown Sync
 
 ### Voice Notes (Works Offline & Online)
-* Open **OM3GA HUB -> Voice Notes** (or say `"Hey Omega, open notes"`). Add notes by voice on your glasses or type them in the phone card. Tap **`↻ Refresh`** to sync, or tap **Share `.md`** / **Copy** on any note directly.
+* Open **OM3GA HUB -> Voice Notes** (or say `"Hey Omega, open notes"`). Add notes by voice on your glasses or type them in the phone card. Tap **`↻ Refresh`** to sync, or tap **Share / Save** / **Copy** on any note directly.
 
 ### Saved Files (.md) on Your Phone (Works Standalone — No PC Required)
-* Open **OM3GA HUB -> Saved Files (`.md`)** from the main app grid to view, copy, share, or delete saved Markdown files stored right on your phone.
-* **Per-App Auto-Save Toggles:** Enable **Auto-Save `.md` Files** individually for **Clear Voice**, **Voice Notes**, **AI Chat** (Grok, Gemini, ChatGPT, Custom), and **Language Co-Pilot** (toggleable inside each app or all together at the top of **Saved Files (`.md`)**).
-* **Open, Copy, Share, AirDrop, Save to Files & Delete:** Tap any saved `.md` file to read the full Markdown content, then tap:
-  * **Share / Save to Files:** Opens your phone's native Share Sheet so you can **Save to Files**, **AirDrop**, **Text**, or **Email** the `.md` file directly.
-  * **Copy Text:** Copies the entire Markdown file to your clipboard in one tap.
+* **Where Files Live & Privacy:** Saved `.md` files are stored **100% locally on your phone inside OM3GA HUB** (browser + Even Hub local device storage) and are **never uploaded to hosted servers (`api.om3ga.ai`)**. Because mobile WebViews inside the Even Realities app do not allow silent background writes to Apple Files or Android Downloads, files are saved inside OM3GA HUB first and exported to your phone's Files app or other apps whenever you tap **Share / Save**.
+* **Storage Limit & File Naming:** Holds up to **120 `.md` files** (or ~1.4 MB of text total); when the limit is reached, the oldest file rolls off automatically. Files are named `YYYY-MM-DD_HHMM_<app>_<title>.md`.
+* **Where to Find Them:** Open **OM3GA HUB -> Saved Files (`.md`)** from the main Home grid (the badge shows your live file count), or tap **`View Saved .md (X) ›`** inside any of the 4 supported apps to jump straight to that app's filtered files.
+* **Per-App Auto-Save vs. Manual Save (4 Supported Apps):** Turn **Auto-Save `.md` Files** ON/OFF inside each app or all 4 together under **`Auto-Save .md by App`** at the top of **Saved Files (`.md`)**:
+  * **Clear Voice:** When Auto-Save is ON, automatically saves a timestamped `.md` transcript when you **stop Clear Voice** (Movie Mode captions are skipped). *Manual anytime:* Tap **`Save Latest (.md)`** under **Transcript Options**.
+  * **Voice Notes:** When Auto-Save is ON, automatically saves a `.md` file whenever a note is created (by voice on glasses or typed on phone). *Manual anytime:* Tap **`Share / Save`** or **`Copy`** directly on any saved note.
+  * **AI Chat (Grok, Gemini, ChatGPT, Custom):** When Auto-Save is ON, creates one `.md` file per chat thread and appends each new Q&A turn into that same file. *Manual anytime:* Tap **`Open`** or **`Share / Save`** on any entry under **Saved AI Chats**.
+  * **Language Co-Pilot:** When Auto-Save is ON, saves the full bilingual (`Me` / `Them`) conversation log when you tap **`✕`** to stop Conversation Mode. *Manual anytime:* Tap **`Save Log (.md)`** on the Language Co-Pilot screen.
+* **Open, Filter, Share, AirDrop, Save to Files, Copy & Delete:** Filter files by **All**, **Clear Voice**, **Notes**, **AI Chat**, or **Co-Pilot**. Use the quick actions on each card (`Open`, `Share / Save`, `Copy`, `Delete`, plus **`Clear All`** with confirmation), or tap any file to open the full Markdown reader:
+  * **Share / Save (Primary Export):** Opens your phone's native OS Share Sheet so you can **Save to Files**, **AirDrop**, **Text (Messages)**, **Email (Mail)**, or send to **Apple Notes / Obsidian** in one tap. Automatically runs a 3-step fallback: (1) attaches the actual `.md` file, (2) if the host WebView blocks file attachments, shares the full Markdown text via the native Share Sheet, or (3) falls back to a direct `.md` download.
+  * **Copy Text:** Copies the entire Markdown text to your clipboard in one tap (works on every iOS and Android WebView).
   * **Download `.md`:** Triggers a direct browser `.md` download where supported.
-  * **Delete File:** Removes the file from your phone immediately.
+  * **Delete File:** Permanently deletes the file from your phone.
+* **Standalone vs. PC Folder Sync:** **Saved Files (`.md`)** works completely standalone on your phone with no computer required. **Markdown Folder Sync** below is a separate optional feature for users running a Mac/Linux Companion Bridge (Slot 2) who want Notes and AI Chats mirrored directly into a desktop or Obsidian folder.
 
 ### Markdown Folder Sync (Obsidian / PC Folder — Requires Slot 2 or Self-Hosted Server)
 * Automatically exports Voice Notes and AI Chat sessions as clean `.md` Markdown files on your computer.
