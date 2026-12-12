@@ -507,6 +507,6 @@ O3_CLIENT_URL=http://127.0.0.1:8910
 ### Exiting OM3GA HUB Back to Even Realities
 
 - **Display (Home) double-tap:** Double-tap your temple or R1 ring on the Home Display to trigger Even OS's native exit confirmation and return to Even Realities.
-- **Opening the Dashboard from Home:** Single-tap on the Home Display (or scroll up to highlight `[Go to Dashboard ›]` and tap/double-tap).
+- **Home Display Controls:** Single-tap to open the Dashboard or a highlighted Favorite; double-tap anywhere on the Home Display to open the native Exit confirmation dialog.
 - **Dashboard Exit:** Scroll to **`● EXIT`** at the bottom of the OM3GA HUB Dashboard.
 - **Voice Exit (anywhere):** Say **`"Hey Omega, exit"`** or **`"Hey Omega, exit Omega Hub"`** (or **`"Omega, exit"`** when Quick "Omega" Commands is enabled).

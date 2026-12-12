@@ -12,15 +12,16 @@ let lastDoubleTapAt = 0;
 export function mapGlassEvent(event) {
     if (!event) return null;
     try {
+        if (event.audioEvent || event.menuItemClickEvent) return null;
         const ev = event.listEvent ?? event.textEvent ?? event.sysEvent;
-        if (!ev) return null;
+        if (!ev || ev.imuData) return null;
         return mapEvent(ev);
     } catch {
         return null;
     }
 }
 function mapEvent(event) {
-    const et = event.eventType;
+    const et = event.eventType ?? OsEventTypeList.CLICK_EVENT;
     const now = Date.now();
     switch (et) {
         case OsEventTypeList.CLICK_EVENT:

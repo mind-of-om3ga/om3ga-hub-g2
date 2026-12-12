@@ -14,7 +14,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: strin
     if (this.state.error) {
       return (
         <div className="p-4 text-sm text-red-600 font-mono whitespace-pre-wrap">
-          OM3GA Hub Error: {this.state.error}
+          OM3GA HUB Error: {this.state.error}
         </div>
       )
     }
@@ -27,7 +27,7 @@ function Shell() {
     <AppErrorBoundary>
       <div className="min-h-dvh block bg-bg">
         <div className="sticky top-0 z-30 bg-bg">
-          <NavHeader title="OM3GA Hub" />
+          <NavHeader title="OM3GA HUB" />
         </div>
         <main className="om3ga-large-ui px-3 pt-2 pb-12 space-y-4" style={{ paddingBottom: "calc(48px + env(safe-area-inset-bottom, 0px))" }}>
           <HubCustomizerCard />

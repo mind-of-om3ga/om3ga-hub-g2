@@ -2728,7 +2728,7 @@ export function HubCustomizerCard() {
 
             <div className="text-xs text-text-dim space-y-1.5 leading-relaxed">
               <p>
-                <strong>What this does &amp; when to use it:</strong> By default, OM3GA Hub stays locked in <strong>Auto</strong>—using your live Online companion server when connected and automatically falling back to on-device Phone AI when offline.
+                <strong>What this does &amp; when to use it:</strong> By default, OM3GA HUB stays locked in <strong>Auto</strong>—using your live Online companion server when connected and automatically falling back to on-device Phone AI when offline.
               </p>
               <ul className="list-disc pl-4 space-y-1">
                 <li>

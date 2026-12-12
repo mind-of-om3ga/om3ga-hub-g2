@@ -161,7 +161,7 @@ export function addCustomCryptoCoin(rawSymbol: string): void {
         {
           symbol: sym,
           name: sym,
-          summary: `Custom ${sym}/USD live spot market feed added in OM3GA Hub.`,
+          summary: `Custom ${sym}/USD live spot market feed added in OM3GA HUB.`,
           isCustom: true,
         },
       ]

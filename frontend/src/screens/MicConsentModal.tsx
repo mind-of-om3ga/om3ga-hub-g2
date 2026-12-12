@@ -26,7 +26,7 @@ export function MicConsentModal() {
           Requested for: <span className="text-zinc-200 font-medium">{pending.reason}</span>
         </div>
         <p className="text-xs text-zinc-300 leading-relaxed">
-          OM3GA Hub uses your Even Realities G2 glasses microphones for push-to-talk voice commands,
+          OM3GA HUB uses your Even Realities G2 glasses microphones for push-to-talk voice commands,
           optional &ldquo;Hey Omega&rdquo; wake detection, ClearVoice live captions, and Language Co-Pilot
           translation.
         </p>

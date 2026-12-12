@@ -2,7 +2,7 @@
   "package_id": "ai.om3ga.hub",
   "edition": "202601",
   "name": "OM3GA HUB",
-  "version": "1.0.29",
+  "version": "1.0.33",
   "min_sdk_version": "0.0.14",
   "entrypoint": "index.html",
   "supported_languages": [
@@ -42,6 +42,10 @@
         "https://github.com",
         "https://coinmarketcap.com"
       ]
+    },
+    {
+      "name": "location",
+      "desc": "Accesses device GPS location for local Weather forecasts and turn-by-turn Navigation directions."
     }
   ]
 }

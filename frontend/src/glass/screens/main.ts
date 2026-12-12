@@ -734,7 +734,7 @@ function renderHostedUnlinkedView(modId: HostedUnlinkedModuleId) {
     ...info.glassesBody.map((txt) => line(txt)),
     line('  ─────────────────────────────'),
     ...g.glassesFooterLines.map((txt) => line(txt)),
-    line(isSubAppInCategory(modId) || launchedFromHome ? 'tap: back' : 'tap: back to OM3GA Hub', 'meta'),
+    line(isSubAppInCategory(modId) || launchedFromHome ? 'tap: back' : 'tap: back to OM3GA HUB', 'meta'),
   ]
   return { lines }
 }
@@ -1297,7 +1297,7 @@ function renderFirstRunWelcome() {
       line('  Offline tools (Clock, Crypto,'),
       line('  Calendar, Notes) work right now.'),
       line(centerHudLine('[✓ Continue to Home]')),
-      line('2tap: continue to home', 'meta'),
+      line('tap: continue · 2tap: exit', 'meta'),
     ],
   }
 }
@@ -2804,7 +2804,7 @@ function renderAdvancedView(highlightedIndex: number) {
       ? `[› CONNECTION OVERRIDES: ${ovTag}]`
       : ` › CONNECTION OVERRIDES: ${ovTag}`,
     '',
-    '  Phone UI: Open Even App -> OM3GA Hub',
+    '  Phone UI: Open Even App -> OM3GA HUB',
     '  to reorder Hub, add custom cryptos,',
     '  or configure gesture & header prefs.',
   ]
@@ -2827,7 +2827,7 @@ function renderAdvCryptoView(highlightedIndex: number) {
       const clean = truncate(txt, sel ? 39 : 41)
       return sel ? `[${clean}]` : ` ${clean}`
     }),
-    '  + Add coins: Even App -> OM3GA Hub',
+    '  + Add coins: Even App -> OM3GA HUB',
   ]
   let start = 0
   if (displayRows.length > 8) {
@@ -3072,8 +3072,10 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
     }
     if (shouldShowFirstRunWelcome()) {
       const act = action as { type?: string }
-      if (act.type === 'SELECT_HIGHLIGHTED' || act.type === 'GO_BACK') {
+      if (act.type === 'SINGLE_TAP') {
         dismissFirstRunWelcome()
+      } else if (act.type === 'SELECT_HIGHLIGHTED' || act.type === 'GO_BACK') {
+        triggerExitOm3gaHub()
       }
       return { ...nav, highlightedIndex: 0 }
     }
@@ -3107,7 +3109,7 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       if (isWithinCancelCooldown()) return nav
       const sc = getHubPrefs().singleTapAction
       if (currentView === 'home' && !shadeOpen) {
-        if (homeFavIndex === -2 || sc === 'off') {
+        if (homeFavIndex === -2 || homeFavIndex >= 0 || sc === 'off') {
           setCustomVoiceIntent(null)
           const favs = getFilledHomeFavorites()
           if (homeFavIndex >= 0 && homeFavIndex < favs.length) {
@@ -3571,27 +3573,6 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       if (action.type === 'SELECT_HIGHLIGHTED') {
         if (isWithinCancelCooldown()) return nav
         setCustomVoiceIntent(null)
-        if (homeFavIndex === -2) {
-          launchedFromHome = false
-          activeCategory = null
-          homeFavIndex = -1
-          currentView = 'hub'
-          const entries = buildRootHubEntries()
-          const startIdx = entries.length > 1 && entries[0]?.kind === 'home' ? 1 : 0
-          return { ...nav, highlightedIndex: startIdx }
-        }
-        if (homeFavIndex >= 0 && homeFavIndex < favs.length) {
-          const pickedFav = favs[homeFavIndex]!
-          if (pickedFav === 'none') return { ...nav }
-          if (pickedFav === 'clearvoice') {
-            void startClearVoice()
-            return { ...nav }
-          }
-          launchedFromHome = true
-          activeCategory = null
-          const nextIdx = openModuleScreen(pickedFav, snapshot.sessions.length)
-          return { ...nav, highlightedIndex: nextIdx }
-        }
         triggerExitOm3gaHub()
         return { ...nav }
       }

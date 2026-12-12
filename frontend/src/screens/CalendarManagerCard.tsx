@@ -437,7 +437,7 @@ export function CalendarManagerCard() {
           const connectedNames = getConnectedCalendarNames()
           return connectedNames.length === 0 ? (
             <div className="rounded border border-amber-600/30 bg-amber-500/10 px-2.5 py-2 text-xs leading-snug">
-              <strong>○ No calendar connected.</strong> Tap <strong>+ Connect Feed</strong> below to link Google, iCloud, or Outlook. Events added with <strong>+ Event</strong> are saved locally in OM3GA Hub only.
+              <strong>○ No calendar connected.</strong> Tap <strong>+ Connect Feed</strong> below to link Google, iCloud, or Outlook. Events added with <strong>+ Event</strong> are saved locally in OM3GA HUB only.
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-dim">
