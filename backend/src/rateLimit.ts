@@ -1,7 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import type { Request, Response, NextFunction } from 'express'
 import type { WebSocket } from 'ws'
-import { getCurrentTenant, getTenantFile, isHostedMode, type TenantInfo, type TenantTier } from './tenants.ts'
+import {
+  getCurrentTenant,
+  getTenantById,
+  getTenantFile,
+  isHostedMode,
+  type TenantInfo,
+  type TenantTier,
+} from './tenants.ts'
 
 export type QuotaBucket = 'stt' | 'grok' | 'translate' | 'tts'
 
@@ -14,6 +21,11 @@ interface DailyUsage {
   sonioxSec: number
 }
 
+interface MonthlySearchUsage {
+  month: string
+  used: number
+}
+
 interface TierLimits {
   burstPerMin: number
   stt: number
@@ -22,6 +34,18 @@ interface TierLimits {
   tts: number
   sonioxSec: number
   maxConcurrentSoniox: number
+}
+
+export interface SearchQuotaSnapshot {
+  month: string
+  used: number
+  limit: number | null
+  remaining: number | null
+  unlimited: boolean
+  searchPlus: boolean
+  paywallHidden: boolean
+  canUpgrade: boolean
+  resetAt: string
 }
 
 function envInt(name: string, fallback: number): number {
@@ -58,9 +82,19 @@ function utcDay(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+function utcMonth(): string {
+  return new Date().toISOString().slice(0, 7)
+}
+
 function nextUtcMidnightIso(): string {
   const now = new Date()
   const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+  return new Date(next).toISOString()
+}
+
+function nextUtcMonthIso(): string {
+  const now = new Date()
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0)
   return new Date(next).toISOString()
 }
 
@@ -71,7 +105,15 @@ function secondsUntilUtcMidnight(): number {
   return Math.max(1, Math.ceil((next - now) / 1000))
 }
 
+function secondsUntilUtcMonth(): number {
+  const now = Date.now()
+  const d = new Date(now)
+  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 0, 0, 0)
+  return Math.max(1, Math.ceil((next - now) / 1000))
+}
+
 const usageCache = new Map<string, DailyUsage>()
+const searchUsageCache = new Map<string, MonthlySearchUsage>()
 const burstBuckets = new Map<string, number[]>()
 const activeSonioxSockets = new Map<string, number>()
 
@@ -109,6 +151,136 @@ function saveUsage(tenantId: string, usage: DailyUsage): void {
   try {
     writeFileSync(getTenantFile('usage.json', tenantId), JSON.stringify(usage, null, 2), { mode: 0o600 })
   } catch {}
+}
+
+function loadMonthlySearchUsage(tenantId: string): MonthlySearchUsage {
+  const month = utcMonth()
+  const cached = searchUsageCache.get(tenantId)
+  if (cached && cached.month === month) return cached
+
+  const file = getTenantFile('search-usage.json', tenantId)
+  let record: MonthlySearchUsage = { month, used: 0 }
+  if (existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<MonthlySearchUsage>
+      if (parsed && parsed.month === month) {
+        record = { month, used: Math.max(0, Number(parsed.used) || 0) }
+      }
+    } catch {}
+  }
+  searchUsageCache.set(tenantId, record)
+  return record
+}
+
+function saveMonthlySearchUsage(tenantId: string, usage: MonthlySearchUsage): void {
+  try {
+    writeFileSync(getTenantFile('search-usage.json', tenantId), JSON.stringify(usage, null, 2), { mode: 0o600 })
+  } catch {}
+}
+
+function resolveTenantSearchLimit(tenant: TenantInfo): {
+  limit: number | null
+  searchPlus: boolean
+  paywallHidden: boolean
+  canUpgrade: boolean
+} {
+  if (!isHostedMode() || tenant.tier === 'admin') {
+    return { limit: null, searchPlus: true, paywallHidden: true, canUpgrade: false }
+  }
+  if (tenant.tier === 'beta') {
+    // Invited family & beta testers: generous monthly cap, zero paywall/upsell
+    const betaLimit = envInt('RATE_LIMIT_BETA_SEARCH_MONTHLY', 500)
+    return { limit: betaLimit, searchPlus: true, paywallHidden: true, canUpgrade: false }
+  }
+  const fresh = getTenantById(tenant.id)
+  const searchPlus = Boolean(fresh ? fresh.searchPlus : tenant.searchPlus)
+  const baseLimit = envInt('RATE_LIMIT_PAID_SEARCH_MONTHLY', 50)
+  const plusLimit = envInt('RATE_LIMIT_SEARCH_PLUS_MONTHLY', 500)
+  return {
+    limit: searchPlus ? plusLimit : baseLimit,
+    searchPlus,
+    paywallHidden: false,
+    canUpgrade: !searchPlus,
+  }
+}
+
+export function getSearchQuotaSnapshot(tenantOverride?: TenantInfo | null): SearchQuotaSnapshot {
+  const month = utcMonth()
+  const resetAt = nextUtcMonthIso()
+  const tenant = tenantOverride !== undefined ? tenantOverride : getCurrentTenant()
+  if (!isHostedMode() || !tenant) {
+    return {
+      month,
+      used: 0,
+      limit: null,
+      remaining: null,
+      unlimited: true,
+      searchPlus: true,
+      paywallHidden: true,
+      canUpgrade: false,
+      resetAt,
+    }
+  }
+  const usage = loadMonthlySearchUsage(tenant.id)
+  const { limit, searchPlus, paywallHidden, canUpgrade } = resolveTenantSearchLimit(tenant)
+  const remaining = limit === null ? null : Math.max(0, limit - usage.used)
+  return {
+    month,
+    used: usage.used,
+    limit,
+    remaining,
+    unlimited: limit === null,
+    searchPlus,
+    paywallHidden,
+    canUpgrade,
+    resetAt,
+  }
+}
+
+export function checkSearchQuota(tenant?: TenantInfo | null): {
+  ok: boolean
+  status?: number
+  error?: string
+  retryAfterSec?: number
+  snapshot: SearchQuotaSnapshot
+} {
+  const activeTenant = tenant !== undefined ? tenant : getCurrentTenant()
+  const snapshot = getSearchQuotaSnapshot(activeTenant)
+  if (!isHostedMode() || !activeTenant) return { ok: true, snapshot }
+
+  if (activeTenant.tier !== 'admin') {
+    const limits = getTierLimits(activeTenant.tier)
+    const burst = checkBurst(activeTenant.id, limits.burstPerMin)
+    if (!burst.ok) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'rate_limit_exceeded',
+        retryAfterSec: burst.retryAfterSec,
+        snapshot,
+      }
+    }
+  }
+
+  if (snapshot.limit !== null && snapshot.used >= snapshot.limit) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'monthly_search_quota_exceeded',
+      retryAfterSec: secondsUntilUtcMonth(),
+      snapshot,
+    }
+  }
+  return { ok: true, snapshot }
+}
+
+export function recordSearchUsage(tenant?: TenantInfo | null): SearchQuotaSnapshot {
+  const activeTenant = tenant !== undefined ? tenant : getCurrentTenant()
+  if (!isHostedMode() || !activeTenant) return getSearchQuotaSnapshot(activeTenant)
+  const usage = loadMonthlySearchUsage(activeTenant.id)
+  usage.used += 1
+  saveMonthlySearchUsage(activeTenant.id, usage)
+  return getSearchQuotaSnapshot(activeTenant)
 }
 
 function checkBurst(tenantId: string, maxPerMin: number): { ok: boolean; retryAfterSec: number } {
@@ -271,14 +443,26 @@ export function attachSonioxUsageTracker(ws: WebSocket, tenant: TenantInfo | und
 }
 
 export function getTenantUsageSnapshot() {
-  if (!isHostedMode()) return { hostedMode: false }
+  if (!isHostedMode()) {
+    return {
+      hostedMode: false,
+      search: getSearchQuotaSnapshot(null),
+    }
+  }
   const tenant = getCurrentTenant()
-  if (!tenant) return { hostedMode: true, tenant: null }
+  if (!tenant) {
+    return {
+      hostedMode: true,
+      tenant: null,
+      search: getSearchQuotaSnapshot(null),
+    }
+  }
   const usage = loadUsage(tenant.id)
   const limits = getTierLimits(tenant.tier)
+  const search = getSearchQuotaSnapshot(tenant)
   return {
     hostedMode: true,
-    tenant: { id: tenant.id, tier: tenant.tier },
+    tenant: { id: tenant.id, tier: tenant.tier, searchPlus: search.searchPlus },
     unlimited: tenant.tier === 'admin',
     date: usage.date,
     resetAt: nextUtcMidnightIso(),
@@ -291,5 +475,6 @@ export function getTenantUsageSnapshot() {
       activeSonioxStreams: activeSonioxSockets.get(tenant.id) ?? 0,
     },
     limits: tenant.tier === 'admin' ? null : limits,
+    search,
   }
 }

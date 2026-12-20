@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Request, Response } from 'express'
+import { getSearchQuotaSnapshot } from './rateLimit.ts'
 import {
   getBaseDataDir,
   getCurrentTenant,
@@ -11,6 +12,7 @@ import {
   provisionPaidTenant,
   rotateTenantTokenById,
   setTenantActiveByStripe,
+  setTenantSearchPlusById,
 } from './tenants.ts'
 
 interface WaitlistEntry {
@@ -31,6 +33,7 @@ const CLAIM_MAX_AGE_MS = 30 * 60_000
 const CLAIM_POST_READ_TTL_MS = 10 * 60_000
 const PUBLIC_RATE_WINDOW_MS = 60_000
 const PUBLIC_RATE_MAX = 15
+const STRIPE_API_VERSION = '2025-03-31.basil'
 const publicBuckets = new Map<string, number[]>()
 
 function checkPublicIpLimit(req: Request): boolean {
@@ -63,6 +66,7 @@ function envInt(name: string, fallback: number, min = 0, max = 100000): number {
 function getBillingConfig() {
   const stripeSecret = (process.env.STRIPE_SECRET_KEY ?? '').trim()
   const stripePriceId = (process.env.STRIPE_PRICE_ID ?? '').trim()
+  const stripeSearchPlusPriceId = (process.env.STRIPE_SEARCH_PLUS_PRICE_ID ?? '').trim()
   const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET ?? '').trim()
   const publicUrl = (process.env.HUB_PUBLIC_URL ?? 'https://www.om3ga.ai/hub').trim().replace(/\/+$/, '')
   const apiPublicUrl = (process.env.HUB_API_PUBLIC_URL ?? 'https://api.om3ga.ai').trim().replace(/\/+$/, '')
@@ -70,9 +74,11 @@ function getBillingConfig() {
   const trialDays = envInt('HUB_TRIAL_DAYS', 7, 0, 30)
   const forceWaitlist = process.env.HUB_WAITLIST_MODE === 'true'
   const stripeConfigured = Boolean(stripeSecret && stripePriceId)
+  const searchPlusConfigured = Boolean(stripeSecret && stripeSearchPlusPriceId)
   return {
     stripeSecret,
     stripePriceId,
+    stripeSearchPlusPriceId,
     webhookSecret,
     publicUrl,
     apiPublicUrl,
@@ -80,6 +86,7 @@ function getBillingConfig() {
     trialDays,
     forceWaitlist,
     stripeConfigured,
+    searchPlusConfigured,
   }
 }
 
@@ -182,21 +189,46 @@ export function verifyStripeSignature(rawBody: Buffer, sigHeader: string, secret
 
 async function stripeRequest(
   path: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   secret: string,
   form?: Record<string, string>
 ): Promise<{ ok: boolean; status: number; data: any }> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${secret}`,
+    'Stripe-Version': STRIPE_API_VERSION,
   }
   let body: string | undefined
-  if (form) {
+  if (form && method !== 'GET') {
     headers['Content-Type'] = 'application/x-www-form-urlencoded'
     body = new URLSearchParams(form).toString()
   }
   const res = await fetch(`https://api.stripe.com/v1${path}`, { method, headers, body })
   const data = await res.json().catch(() => ({}))
   return { ok: res.ok, status: res.status, data }
+}
+
+function findSearchPlusItemInSubscription(
+  sub: any,
+  searchPlusPriceId: string,
+): { searchPlus: boolean; itemId?: string } {
+  if (!searchPlusPriceId || !sub) return { searchPlus: false }
+  const items = Array.isArray(sub?.items?.data) ? sub.items.data : []
+  const match = items.find((it: any) => it?.price?.id === searchPlusPriceId)
+  if (match && typeof match.id === 'string') {
+    return { searchPlus: true, itemId: match.id }
+  }
+  return { searchPlus: false }
+}
+
+async function fetchSubscriptionSearchPlus(
+  subId: string,
+  secret: string,
+  searchPlusPriceId: string,
+): Promise<{ searchPlus: boolean; itemId?: string }> {
+  if (!subId || !secret || !searchPlusPriceId) return { searchPlus: false }
+  const r = await stripeRequest(`/subscriptions/${encodeURIComponent(subId)}`, 'GET', secret)
+  if (!r.ok || !r.data) return { searchPlus: false }
+  return findSearchPlusItemInSubscription(r.data, searchPlusPriceId)
 }
 
 function isValidEmail(raw: string): boolean {
@@ -222,6 +254,10 @@ export function hubStatusHandler(_req: Request, res: Response): void {
           ? 'capacity_reached'
           : 'open',
     priceUsdMonthly: 5,
+    searchPlusUsdMonthly: 5,
+    searchBaseLimit: 50,
+    searchPlusLimit: 500,
+    searchPlusAvailable: cfg.searchPlusConfigured,
     trialDays: cfg.trialDays,
     paidCount,
     maxPaidTenants: cfg.maxPaidTenants,
@@ -277,6 +313,7 @@ export async function hubCheckoutHandler(req: Request, res: Response): Promise<v
     return
   }
 
+  const includeSearchPlus = req.body?.includeSearchPlus === true
   const form: Record<string, string> = {
     mode: 'subscription',
     'line_items[0][price]': cfg.stripePriceId,
@@ -286,6 +323,15 @@ export async function hubCheckoutHandler(req: Request, res: Response): Promise<v
     cancel_url: `${cfg.publicUrl}?canceled=1`,
     'metadata[product]': 'om3ga-hub-hosted',
     'subscription_data[metadata][product]': 'om3ga-hub-hosted',
+  }
+  if (cfg.stripeSearchPlusPriceId) {
+    if (includeSearchPlus) {
+      form['line_items[1][price]'] = cfg.stripeSearchPlusPriceId
+      form['line_items[1][quantity]'] = '1'
+    } else {
+      form['optional_items[0][price]'] = cfg.stripeSearchPlusPriceId
+      form['optional_items[0][quantity]'] = '1'
+    }
   }
   if (cfg.trialDays > 0) {
     form['subscription_data[trial_period_days]'] = String(cfg.trialDays)
@@ -327,10 +373,13 @@ export async function hubClaimHandler(req: Request, res: Response): Promise<void
       const custId = typeof s?.customer === 'string' ? s.customer : ''
       const subId = typeof s?.subscription === 'string' ? s.subscription : ''
       const claimAddr = s?.customer_details?.address
+      const sp = await fetchSubscriptionSearchPlus(subId, cfg.stripeSecret, cfg.stripeSearchPlusPriceId)
       const prov = provisionPaidTenant({
         email,
         stripeCustomerId: custId,
         stripeSubscriptionId: subId,
+        searchPlus: sp.searchPlus,
+        stripeSearchPlusItemId: sp.itemId,
         billingCountry: typeof claimAddr?.country === 'string' ? claimAddr.country : undefined,
         billingState: typeof claimAddr?.state === 'string' ? claimAddr.state : undefined,
       })
@@ -376,66 +425,203 @@ export async function hubClaimHandler(req: Request, res: Response): Promise<void
   })
 }
 
-export function stripeWebhookHandler(req: Request, res: Response): void {
-  const cfg = getBillingConfig()
-  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body ?? ''), 'utf8')
-  const sig = String(req.headers['stripe-signature'] ?? '')
-
-  if (!cfg.webhookSecret || !verifyStripeSignature(rawBody, sig, cfg.webhookSecret)) {
-    res.status(400).json({ ok: false, error: 'invalid_stripe_signature' })
-    return
-  }
-
-  let event: { type?: string; data?: { object?: any } }
+export async function stripeWebhookHandler(req: Request, res: Response): Promise<void> {
   try {
-    event = JSON.parse(rawBody.toString('utf8'))
-  } catch {
-    res.status(400).json({ ok: false, error: 'invalid_json' })
+    const cfg = getBillingConfig()
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body ?? ''), 'utf8')
+    const sig = String(req.headers['stripe-signature'] ?? '')
+
+    if (!cfg.webhookSecret || !verifyStripeSignature(rawBody, sig, cfg.webhookSecret)) {
+      res.status(400).json({ ok: false, error: 'invalid_stripe_signature' })
+      return
+    }
+
+    let event: { type?: string; data?: { object?: any } }
+    try {
+      event = JSON.parse(rawBody.toString('utf8'))
+    } catch {
+      res.status(400).json({ ok: false, error: 'invalid_json' })
+      return
+    }
+
+    const obj = event.data?.object
+    if (event.type === 'checkout.session.completed' && obj) {
+      const sessionId = String(obj.id ?? '').trim()
+      const email = String(obj.customer_details?.email ?? obj.customer_email ?? '').trim().toLowerCase()
+      const custId = typeof obj.customer === 'string' ? obj.customer : ''
+      const subId = typeof obj.subscription === 'string' ? obj.subscription : ''
+      const whAddr = obj.customer_details?.address
+      const sp = await fetchSubscriptionSearchPlus(subId, cfg.stripeSecret, cfg.stripeSearchPlusPriceId)
+      const prov = provisionPaidTenant({
+        email,
+        stripeCustomerId: custId,
+        stripeSubscriptionId: subId,
+        searchPlus: sp.searchPlus,
+        stripeSearchPlusItemId: sp.itemId,
+        billingCountry: typeof whAddr?.country === 'string' ? whAddr.country : undefined,
+        billingState: typeof whAddr?.state === 'string' ? whAddr.state : undefined,
+      })
+      if (prov.token && sessionId) {
+        storeClaim(sessionId, {
+          tenantId: prov.tenant.id,
+          token: prov.token,
+          email: email || prov.tenant.label,
+          createdAt: Date.now(),
+        })
+      }
+      console.log(`[billing] provisioned tenant=${prov.tenant.id} created=${prov.created} searchPlus=${sp.searchPlus}`)
+    } else if (event.type === 'customer.subscription.updated' && obj) {
+      const status = String(obj.status ?? '')
+      const active = status === 'active' || status === 'trialing'
+      const sp = cfg.stripeSearchPlusPriceId
+        ? findSearchPlusItemInSubscription(obj, cfg.stripeSearchPlusPriceId)
+        : undefined
+      const updated = setTenantActiveByStripe({
+        stripeSubscriptionId: typeof obj.id === 'string' ? obj.id : undefined,
+        stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : undefined,
+        active,
+        ...(sp ? { searchPlus: active && sp.searchPlus, stripeSearchPlusItemId: sp.itemId } : {}),
+      })
+      if (updated) {
+        console.log(`[billing] subscription.updated tenant=${updated.id} status=${status} active=${active} searchPlus=${Boolean(updated.searchPlus)}`)
+      }
+    } else if (event.type === 'customer.subscription.deleted' && obj) {
+      const updated = setTenantActiveByStripe({
+        stripeSubscriptionId: typeof obj.id === 'string' ? obj.id : undefined,
+        stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : undefined,
+        active: false,
+        searchPlus: false,
+      })
+      if (updated) console.log(`[billing] subscription.deleted tenant=${updated.id} active=false searchPlus=false`)
+    }
+
+    res.json({ received: true })
+  } catch (err) {
+    console.error('[billing] webhook error:', (err as Error).message)
+    res.status(500).json({ ok: false, error: 'webhook_handler_error' })
+  }
+}
+
+export function billingStatusHandler(_req: Request, res: Response): void {
+  const cfg = getBillingConfig()
+  const hosted = isHostedMode()
+  const cur = getCurrentTenant()
+  const search = getSearchQuotaSnapshot(cur)
+  if (!hosted || !cur) {
+    res.json({
+      ok: true,
+      hostedMode: hosted,
+      showPaidServices: false,
+      tier: cur?.tier ?? 'local',
+      search,
+    })
     return
   }
 
-  const obj = event.data?.object
-  if (event.type === 'checkout.session.completed' && obj) {
-    const sessionId = String(obj.id ?? '').trim()
-    const email = String(obj.customer_details?.email ?? obj.customer_email ?? '').trim().toLowerCase()
-    const custId = typeof obj.customer === 'string' ? obj.customer : ''
-    const subId = typeof obj.subscription === 'string' ? obj.subscription : ''
-    const whAddr = obj.customer_details?.address
-    const prov = provisionPaidTenant({
-      email,
-      stripeCustomerId: custId,
-      stripeSubscriptionId: subId,
-      billingCountry: typeof whAddr?.country === 'string' ? whAddr.country : undefined,
-      billingState: typeof whAddr?.state === 'string' ? whAddr.state : undefined,
-    })
-    if (prov.token && sessionId) {
-      storeClaim(sessionId, {
-        tenantId: prov.tenant.id,
-        token: prov.token,
-        email: email || prov.tenant.label,
-        createdAt: Date.now(),
-      })
-    }
-    console.log(`[billing] provisioned tenant=${prov.tenant.id} created=${prov.created}`)
-  } else if (event.type === 'customer.subscription.updated' && obj) {
-    const status = String(obj.status ?? '')
-    const active = status === 'active' || status === 'trialing'
-    const updated = setTenantActiveByStripe({
-      stripeSubscriptionId: typeof obj.id === 'string' ? obj.id : undefined,
-      stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : undefined,
-      active,
-    })
-    if (updated) console.log(`[billing] subscription.updated tenant=${updated.id} status=${status} active=${active}`)
-  } else if (event.type === 'customer.subscription.deleted' && obj) {
-    const updated = setTenantActiveByStripe({
-      stripeSubscriptionId: typeof obj.id === 'string' ? obj.id : undefined,
-      stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : undefined,
-      active: false,
-    })
-    if (updated) console.log(`[billing] subscription.deleted tenant=${updated.id} active=false`)
+  const rec = getTenantById(cur.id)
+  const isPaid = cur.tier === 'paid'
+  const searchPlus = Boolean(rec?.searchPlus)
+  const hasStripe = Boolean(rec?.stripeCustomerId)
+  const hasSubscription = Boolean(rec?.stripeSubscriptionId)
+
+  res.json({
+    ok: true,
+    hostedMode: true,
+    // Hide paywall & Paid Services completely for Bizon, admin, and invited family (beta)
+    showPaidServices: isPaid,
+    tier: cur.tier,
+    planName: searchPlus ? 'Hosted Server + Omega Search Plus' : 'Hosted Server (Base)',
+    basePriceUsd: 5,
+    searchPlusPriceUsd: 5,
+    totalMonthlyUsd: searchPlus ? 10 : 5,
+    searchPlus,
+    searchPlusConfigured: cfg.searchPlusConfigured,
+    canToggleSearchPlus: isPaid && hasSubscription && cfg.searchPlusConfigured,
+    hasStripePortal: isPaid && hasStripe && Boolean(cfg.stripeSecret),
+    search,
+  })
+}
+
+export async function billingSearchPlusHandler(req: Request, res: Response): Promise<void> {
+  const cfg = getBillingConfig()
+  const cur = getCurrentTenant()
+  if (!isHostedMode() || !cur || cur.tier !== 'paid') {
+    res.status(403).json({ ok: false, error: 'Only paid hosted subscribers can modify add-ons.' })
+    return
+  }
+  if (!cfg.searchPlusConfigured) {
+    res.status(503).json({ ok: false, error: 'Omega Search Plus billing is not configured yet.' })
+    return
+  }
+  const rec = getTenantById(cur.id)
+  if (!rec?.stripeSubscriptionId) {
+    res.status(400).json({ ok: false, error: 'No active Stripe subscription linked to this token.' })
+    return
   }
 
-  res.json({ received: true })
+  const action = String(req.body?.action ?? '').trim().toLowerCase()
+  if (action !== 'enable' && action !== 'disable') {
+    res.status(400).json({ ok: false, error: 'action must be enable or disable' })
+    return
+  }
+
+  const current = await fetchSubscriptionSearchPlus(
+    rec.stripeSubscriptionId,
+    cfg.stripeSecret,
+    cfg.stripeSearchPlusPriceId,
+  )
+
+  if (action === 'enable') {
+    if (current.searchPlus && current.itemId) {
+      setTenantSearchPlusById(cur.id, true, current.itemId)
+      res.json({ ok: true, searchPlus: true, alreadyActive: true, search: getSearchQuotaSnapshot({ ...cur, searchPlus: true }) })
+      return
+    }
+    const r = await stripeRequest('/subscription_items', 'POST', cfg.stripeSecret, {
+      subscription: rec.stripeSubscriptionId,
+      price: cfg.stripeSearchPlusPriceId,
+      quantity: '1',
+      proration_behavior: 'create_prorations',
+    })
+    if (!r.ok || !r.data?.id) {
+      console.error('[billing] enable search plus failed:', r.status, r.data?.error?.message ?? '')
+      res.status(502).json({ ok: false, error: r.data?.error?.message || 'Could not add Omega Search Plus.' })
+      return
+    }
+    setTenantSearchPlusById(cur.id, true, String(r.data.id))
+    console.log(`[billing] enabled Omega Search Plus for tenant=${cur.id} item=${r.data.id}`)
+    res.json({
+      ok: true,
+      searchPlus: true,
+      search: getSearchQuotaSnapshot({ ...cur, searchPlus: true }),
+    })
+    return
+  }
+
+  // disable
+  const itemId = current.itemId || rec.stripeSearchPlusItemId
+  if (!itemId) {
+    setTenantSearchPlusById(cur.id, false)
+    res.json({ ok: true, searchPlus: false, alreadyDisabled: true, search: getSearchQuotaSnapshot({ ...cur, searchPlus: false }) })
+    return
+  }
+  const r = await stripeRequest(
+    `/subscription_items/${encodeURIComponent(itemId)}?proration_behavior=create_prorations`,
+    'DELETE',
+    cfg.stripeSecret,
+  )
+  if (!r.ok) {
+    console.error('[billing] disable search plus failed:', r.status, r.data?.error?.message ?? '')
+    res.status(502).json({ ok: false, error: r.data?.error?.message || 'Could not remove Omega Search Plus.' })
+    return
+  }
+  setTenantSearchPlusById(cur.id, false)
+  console.log(`[billing] disabled Omega Search Plus for tenant=${cur.id}`)
+  res.json({
+    ok: true,
+    searchPlus: false,
+    search: getSearchQuotaSnapshot({ ...cur, searchPlus: false }),
+  })
 }
 
 export async function billingPortalHandler(_req: Request, res: Response): Promise<void> {

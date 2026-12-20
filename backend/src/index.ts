@@ -12,7 +12,10 @@ import {
   stripeWebhookHandler,
   billingPortalHandler,
   billingRotateTokenHandler,
+  billingStatusHandler,
+  billingSearchPlusHandler,
 } from './billing.ts'
+import { searchHandler } from './search.ts'
 import { SseHub } from './events.ts'
 import { SessionManager } from './sessions/manager.ts'
 import { truncateTranscriptForGlasses } from './sessions/store.ts'
@@ -123,7 +126,7 @@ app.get('/api/ping', (_req, res) => {
 })
 
 // -------- Self-Serve Hosted Signup, Waitlist & Stripe Billing (#10) --------
-app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhookHandler)
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res) => { void stripeWebhookHandler(req, res) })
 app.get('/api/public/hub/status', hubStatusHandler)
 app.post('/api/public/hub/waitlist', express.json({ limit: '64kb' }), hubWaitlistHandler)
 app.post('/api/public/hub/checkout', express.json({ limit: '64kb' }), (req, res) => { void hubCheckoutHandler(req, res) })
@@ -166,6 +169,9 @@ if (isHostedMode()) startVoiceprintRetentionSweep()
 authed.get('/usage', (_req, res) => {
   res.json(getTenantUsageSnapshot())
 })
+authed.post('/search', (req, res) => { void searchHandler(req, res) })
+authed.get('/billing/status', billingStatusHandler)
+authed.post('/billing/search-plus', (req, res) => { void billingSearchPlusHandler(req, res) })
 authed.post('/billing/portal', (req, res) => { void billingPortalHandler(req, res) })
 authed.post('/billing/rotate', billingRotateTokenHandler)
 

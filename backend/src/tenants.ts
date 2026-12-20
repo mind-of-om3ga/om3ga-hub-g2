@@ -5,7 +5,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export type TenantTier = 'beta' | 'paid' | 'admin'
-export interface TenantInfo { id: string; label: string; tier: TenantTier }
+export interface TenantInfo {
+  id: string
+  label: string
+  tier: TenantTier
+  searchPlus?: boolean
+}
 export interface TenantRecord extends TenantInfo {
   tokenHash: string
   active: boolean
@@ -13,6 +18,8 @@ export interface TenantRecord extends TenantInfo {
   email?: string
   stripeCustomerId?: string
   stripeSubscriptionId?: string
+  stripeSearchPlusItemId?: string
+  searchPlus?: boolean
   billingCountry?: string
   billingState?: string
 }
@@ -67,6 +74,8 @@ export function provisionPaidTenant(opts: {
   email?: string
   stripeCustomerId?: string
   stripeSubscriptionId?: string
+  stripeSearchPlusItemId?: string
+  searchPlus?: boolean
   billingCountry?: string
   billingState?: string
   label?: string
@@ -75,6 +84,7 @@ export function provisionPaidTenant(opts: {
   const emailNorm = (opts.email ?? '').trim().toLowerCase()
   const custId = (opts.stripeCustomerId ?? '').trim()
   const subId = (opts.stripeSubscriptionId ?? '').trim()
+  const searchItemId = (opts.stripeSearchPlusItemId ?? '').trim()
   const billCountry = (opts.billingCountry ?? '').trim().toUpperCase()
   const billState = (opts.billingState ?? '').trim().toUpperCase()
 
@@ -89,6 +99,11 @@ export function provisionPaidTenant(opts: {
     if (emailNorm) existing.email = emailNorm
     if (custId) existing.stripeCustomerId = custId
     if (subId) existing.stripeSubscriptionId = subId
+    if (typeof opts.searchPlus === 'boolean') {
+      existing.searchPlus = opts.searchPlus
+      if (opts.searchPlus && searchItemId) existing.stripeSearchPlusItemId = searchItemId
+      else if (!opts.searchPlus) delete existing.stripeSearchPlusItemId
+    }
     if (billCountry) existing.billingCountry = billCountry
     if (billState) existing.billingState = billState
     saveRegistry(list)
@@ -111,6 +126,8 @@ export function provisionPaidTenant(opts: {
     ...(emailNorm ? { email: emailNorm } : {}),
     ...(custId ? { stripeCustomerId: custId } : {}),
     ...(subId ? { stripeSubscriptionId: subId } : {}),
+    ...(opts.searchPlus ? { searchPlus: true } : {}),
+    ...(opts.searchPlus && searchItemId ? { stripeSearchPlusItemId: searchItemId } : {}),
     ...(billCountry ? { billingCountry: billCountry } : {}),
     ...(billState ? { billingState: billState } : {}),
   }
@@ -124,6 +141,8 @@ export function setTenantActiveByStripe(opts: {
   stripeSubscriptionId?: string
   stripeCustomerId?: string
   active: boolean
+  searchPlus?: boolean
+  stripeSearchPlusItemId?: string
 }): TenantRecord | null {
   const list = loadRegistry(true)
   const subId = (opts.stripeSubscriptionId ?? '').trim()
@@ -137,6 +156,35 @@ export function setTenantActiveByStripe(opts: {
   target.active = opts.active
   if (subId) target.stripeSubscriptionId = subId
   if (custId) target.stripeCustomerId = custId
+  if (typeof opts.searchPlus === 'boolean') {
+    target.searchPlus = opts.searchPlus
+    if (opts.searchPlus && opts.stripeSearchPlusItemId) {
+      target.stripeSearchPlusItemId = opts.stripeSearchPlusItemId
+    } else if (!opts.searchPlus) {
+      delete target.stripeSearchPlusItemId
+    }
+  } else if (!opts.active) {
+    target.searchPlus = false
+    delete target.stripeSearchPlusItemId
+  }
+  saveRegistry(list)
+  return target
+}
+
+export function setTenantSearchPlusById(
+  id: string,
+  searchPlus: boolean,
+  stripeSearchPlusItemId?: string,
+): TenantRecord | null {
+  const list = loadRegistry(true)
+  const target = list.find((t) => t.id === id)
+  if (!target) return null
+  target.searchPlus = searchPlus
+  if (searchPlus && stripeSearchPlusItemId) {
+    target.stripeSearchPlusItemId = stripeSearchPlusItemId
+  } else if (!searchPlus) {
+    delete target.stripeSearchPlusItemId
+  }
   saveRegistry(list)
   return target
 }
@@ -190,7 +238,9 @@ export function verifyTenantToken(presented: string | null | undefined): TenantI
   for (const t of loadRegistry()) {
     if (!t.active || !t.tokenHash || t.tokenHash.length !== 64) continue
     const th = Buffer.from(t.tokenHash, 'hex')
-    if (th.length === ph.length && timingSafeEqual(ph, th)) return { id: t.id, label: t.label, tier: t.tier }
+    if (th.length === ph.length && timingSafeEqual(ph, th)) {
+      return { id: t.id, label: t.label, tier: t.tier, searchPlus: Boolean(t.searchPlus) }
+    }
   }
   return null
 }
@@ -207,7 +257,9 @@ if (import.meta.main) {
     saveRegistry(list); getTenantDataDir(id)
     console.log(JSON.stringify({ id, label: arg1, tier, token }, null, 2))
   } else if (cmd === 'list') {
-    console.table(list.map(({ id, label, tier, active, createdAt }) => ({ id, label, tier, active, created: new Date(createdAt).toISOString().slice(0, 10) })))
+    console.table(list.map(({ id, label, tier, searchPlus, active, createdAt }) => ({
+      id, label, tier, searchPlus: Boolean(searchPlus), active, created: new Date(createdAt).toISOString().slice(0, 10),
+    })))
   } else if ((cmd === 'revoke' || cmd === 'enable' || cmd === 'rotate') && arg1) {
     const t = list.find((x) => x.id === arg1 || x.label === arg1)
     if (!t) { console.error('Tenant not found:', arg1); process.exit(1) }
