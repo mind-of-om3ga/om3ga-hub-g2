@@ -44,6 +44,18 @@ function isEnglishCode(code: string | undefined): boolean {
   return typeof code === 'string' && code.toLowerCase().startsWith('en')
 }
 
+function endsWithTerminalPunct(s: string): boolean {
+  return /[.?!。？！]["'”’)\]]*$/.test(s.trim())
+}
+
+function joinAfterEndpoint(prev: string, next: string, useSpaces: boolean): string {
+  if (!useSpaces || !prev || !next) return prev + next
+  if (/\s$/.test(prev) || /^\s/.test(next) || /^[.,?!;:)\]'”’。？！，]/.test(next)) {
+    return prev + next
+  }
+  return prev + ' ' + next
+}
+
 function splitAtSentenceBoundary(text: string): { head: string; tail: string } | null {
   if (text.length < 110) return null
   const re = /[.?!。？！](?:\s+|$)/g
@@ -100,6 +112,10 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
   let lastOrigLang = 'en'
   let lastTransLang: string = lang
   let endpointTimer: ReturnType<typeof setTimeout> | null = null
+  let meEnAfterEnd = false
+  let meTargetAfterEnd = false
+  let themEnAfterEnd = false
+  let themOrigAfterEnd = false
 
   const sendClient = (payload: Record<string, unknown>): void => {
     if (clientWs.readyState === WebSocket.OPEN) {
@@ -108,8 +124,8 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
   }
 
   const emitMe = (isFinal: boolean): void => {
-    const english = (meFinalEn + (isFinal ? '' : meProvEn)).trim()
-    const target = (meFinalTarget + (isFinal ? '' : meProvTarget)).trim()
+    const english = (isFinal ? meFinalEn : (meEnAfterEnd ? joinAfterEndpoint(meFinalEn, meProvEn, true) : meFinalEn + meProvEn)).trim()
+    const target = (isFinal ? meFinalTarget : (meTargetAfterEnd ? joinAfterEndpoint(meFinalTarget, meProvTarget, lang !== 'zh') : meFinalTarget + meProvTarget)).trim()
     if (!english && !target) return
     if (!meTurnId) meTurnId = nextTurnId++
     sendClient({
@@ -128,12 +144,14 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
       meFinalTarget = ''
       meProvEn = ''
       meProvTarget = ''
+      meEnAfterEnd = false
+      meTargetAfterEnd = false
     }
   }
 
   const emitThem = (isFinal: boolean): void => {
-    const english = (themFinalEn + (isFinal ? '' : themProvEn)).trim()
-    const target = (themFinalOrig + (isFinal ? '' : themProvOrig)).trim()
+    const english = (isFinal ? themFinalEn : (themEnAfterEnd ? joinAfterEndpoint(themFinalEn, themProvEn, true) : themFinalEn + themProvEn)).trim()
+    const target = (isFinal ? themFinalOrig : (themOrigAfterEnd ? joinAfterEndpoint(themFinalOrig, themProvOrig, lang !== 'zh') : themFinalOrig + themProvOrig)).trim()
     // Wait until translated English text exists so the glasses never render a blank THEM: line
     if (!english) return
     if (!themTurnId) themTurnId = nextTurnId++
@@ -153,6 +171,8 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
       themFinalEn = ''
       themProvOrig = ''
       themProvEn = ''
+      themEnAfterEnd = false
+      themOrigAfterEnd = false
     }
   }
 
@@ -167,11 +187,17 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
 
   const scheduleEndpointCommit = (): void => {
     if (endpointTimer) clearTimeout(endpointTimer)
-    // Short 320ms grace window so trailing translation tokens right after <end> attach cleanly
+    if (meFinalEn) meEnAfterEnd = true
+    if (meFinalTarget) meTargetAfterEnd = true
+    if (themFinalEn) themEnAfterEnd = true
+    if (themFinalOrig) themOrigAfterEnd = true
+    const openText = (meFinalEn || meFinalTarget || themFinalEn).trim()
+    // Complete sentences commit quickly (380ms); unfinished clauses hold 1150ms so continued speech stays on one turn
+    const delayMs = endsWithTerminalPunct(openText) ? 380 : 1150
     endpointTimer = setTimeout(() => {
       endpointTimer = null
       commitAllOpenTurns()
-    }, 320)
+    }, delayMs)
   }
 
   // Keepalive every 15s during silence / TTS pause (well inside Soniox's 40s idle timeout)
@@ -220,6 +246,8 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
       language_hints: ['en', lang],
       enable_language_identification: true,
       enable_endpoint_detection: true,
+      endpoint_sensitivity: -0.4,
+      max_endpoint_delay_ms: 2200,
       translation: {
         type: 'two_way',
         language_a: 'en',
@@ -255,6 +283,7 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
 
     const tokens = msg.tokens ?? []
     let sawEndpoint = false
+    let sawNewSpeech = false
     let touchedMe = false
     let touchedThem = false
 
@@ -280,30 +309,52 @@ function handleClientSession(clientWs: WebSocket, lang: CopilotLang, apiKey: str
         lastTransLang = tLang
         if (isEnglishCode(tLang)) {
           // Translated into English -> speaker is 'them'
-          if (isFinal) themFinalEn += txt
-          else themProvEn += txt
+          if (isFinal) {
+            themFinalEn = themEnAfterEnd ? joinAfterEndpoint(themFinalEn, txt, true) : themFinalEn + txt
+            themEnAfterEnd = false
+          } else {
+            themProvEn += txt
+          }
           touchedThem = true
         } else {
           // Translated into target lang -> speaker is 'me'
-          if (isFinal) meFinalTarget += txt
-          else meProvTarget += txt
+          if (isFinal) {
+            meFinalTarget = meTargetAfterEnd ? joinAfterEndpoint(meFinalTarget, txt, lang !== 'zh') : meFinalTarget + txt
+            meTargetAfterEnd = false
+          } else {
+            meProvTarget += txt
+          }
           touchedMe = true
         }
       } else {
+        if (txt.trim()) sawNewSpeech = true
         const oLang = tok.language || lastOrigLang
         lastOrigLang = oLang
         if (isEnglishCode(oLang)) {
           // Original English speech -> speaker is 'me'
-          if (isFinal) meFinalEn += txt
-          else meProvEn += txt
+          if (isFinal) {
+            meFinalEn = meEnAfterEnd ? joinAfterEndpoint(meFinalEn, txt, true) : meFinalEn + txt
+            meEnAfterEnd = false
+          } else {
+            meProvEn += txt
+          }
           touchedMe = true
         } else {
           // Original foreign speech -> speaker is 'them'
-          if (isFinal) themFinalOrig += txt
-          else themProvOrig += txt
+          if (isFinal) {
+            themFinalOrig = themOrigAfterEnd ? joinAfterEndpoint(themFinalOrig, txt, lang !== 'zh') : themFinalOrig + txt
+            themOrigAfterEnd = false
+          } else {
+            themProvOrig += txt
+          }
           touchedThem = true
         }
       }
+    }
+
+    if (sawNewSpeech && endpointTimer) {
+      clearTimeout(endpointTimer)
+      endpointTimer = null
     }
 
     // Auto-split long continuous monologues (e.g. YouTube) at clean sentence boundaries

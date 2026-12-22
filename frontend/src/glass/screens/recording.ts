@@ -54,7 +54,7 @@ export const recordingScreen: GlassScreen<AppSnapshot, AppActions> = {
       lines: [
         line(`● REC ${elapsed} · ${context}`),
         line(promptLine),
-        line('2tap: stop · swipe: cancel', 'meta'),
+        line('pause 2s: auto-stop · 2tap: stop', 'meta'),
       ],
     }
   },

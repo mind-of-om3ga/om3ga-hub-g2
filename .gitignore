@@ -38,3 +38,7 @@ frontend/.env.local
 
 !OM3GA_HUB_AI_GUIDE.txt
 !llms-full.txt
+
+# Local patch snapshots
+.*_backup_*/
+.*_bak_*

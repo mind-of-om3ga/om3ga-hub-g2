@@ -4,10 +4,10 @@ const isPublicBuild = import.meta.env.VITE_OM3GA_PUBLIC === 'true'
 
 export const OM3GA_CONFIG = {
   edition: isPublicBuild ? 'public' : 'personal',
-  version: '1.0.33',
+  version: '1.0.78',
   hubTitle: isPublicBuild ? 'OM3GA HUB' : 'OM3GA HUB',
   terminalLabel: isPublicBuild ? 'TERMINALS' : 'TERMINALS',
-  tickerProduct: (import.meta.env.VITE_TICKER_SYMBOL ?? (isPublicBuild ? '' : 'XRP-USD')).trim(),
+  tickerProduct: (import.meta.env.VITE_TICKER_SYMBOL ?? '').trim(),
   tickerRefreshMs: 20_000,
   contactsOnlyStrict: true,
   supportUrl: 'https://om3ga.ai',

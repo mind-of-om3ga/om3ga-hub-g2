@@ -2,7 +2,7 @@
   "package_id": "ai.om3ga.hub",
   "edition": "202601",
   "name": "OM3GA HUB",
-  "version": "1.0.33",
+  "version": "1.0.78",
   "min_sdk_version": "0.0.14",
   "entrypoint": "index.html",
   "supported_languages": [
@@ -12,6 +12,10 @@
     {
       "name": "g2-microphone",
       "desc": "Captures audio from the G2 microphones for push-to-talk voice commands, optional \"Hey Omega\" wake detection, ClearVoice live captions, and Language Co-Pilot translation. Sent only to your configured backend for transcription."
+    },
+    {
+      "name": "phone-microphone",
+      "desc": "Optional phone microphone fallback for ClearVoice captions and Language Co-Pilot when not using the G2 microphones."
     },
     {
       "name": "network",

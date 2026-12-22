@@ -11,6 +11,10 @@ import {
   isO3Busy, getO3BusySec, getO3Cursor, setO3Cursor,
 } from '../../o3Client'
 import {
+  getLatestSearchTurn, isSearchBusy, getSearchBusyQuery,
+  getSearchBusySec, getSearchCursor, setSearchCursor,
+} from '../../searchClient'
+import {
   getOfflineModelLabel, preloadOfflineModels, isPcOnline,
   getConnModeLabel, getDetailedOverrideLabel, cycleConnMode,
 } from '../../offlineEngine'
@@ -67,12 +71,14 @@ import {
   toggleCryptoSymbol,
 } from '../../cryptoClient'
 import {
-  registerGlassesVoiceBridge, getVoiceWakeOverlayModel, getVoiceWakeOverlayState,
+  registerGlassesVoiceBridge, registerActiveViewGetter, getVoiceWakeOverlayModel, getVoiceWakeOverlayState,
+  getVoiceWakeHudBanner,
   moveVoiceWakeOption, selectVoiceWakeOption, cancelVoiceWakeArm,
   type VoiceWakeOverlayModel,
   VOICE_COMMANDS_LIST,
 } from '../../voiceWakeClient'
 import { refreshMediaStatus, getMediaStatus, isMediaBusy, sendMediaAction } from '../../mediaClient'
+import { getDictationHudBadge } from '../../audioNotesClient'
 import {
   computePortfolioSummary, formatUsdTotal, formatCoinAmount, syncAllPortfolioSources,
 } from '../../portfolioClient'
@@ -118,6 +124,7 @@ type HubView =
   | 'notes'
   | 'spanish'
   | 'o3'
+  | 'search'
   | 'grok'
   | 'email'
   | 'calendar'
@@ -129,6 +136,68 @@ type HubView =
   | 'voice-commands'
 
 let currentView: HubView = 'home'
+const viewHistory: HubView[] = []
+
+function sanitizeForG2Lens(raw: string): string {
+  return (raw || '')
+    .replace(/ŋ/g, 'n').replace(/Ŋ/g, 'N')
+    .replace(/ȟ/g, 'h').replace(/Ȟ/g, 'H')
+    .replace(/ǧ/g, 'g').replace(/Ǧ/g, 'G')
+    .replace(/č/g, 'ch').replace(/Č/g, 'Ch')
+    .replace(/š/g, 'sh').replace(/Š/g, 'Sh')
+    .replace(/ž/g, 'zh').replace(/Ž/g, 'Zh')
+    .replace(/[ʔ’‘]/g, "'")
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function navigateGlassView(next: HubView): void {
+  if (isCopilotConversationActive()) {
+    copilotConvScrollOffset = 0
+    void stopCopilotConversation()
+  }
+  if (next !== currentView) {
+    if (viewHistory[viewHistory.length - 1] !== currentView) {
+      viewHistory.push(currentView)
+      if (viewHistory.length > 12) viewHistory.shift()
+    }
+    currentView = next
+  }
+}
+
+function goBackGlassView(): void {
+  if (shadeOpen) {
+    shadeOpen = false
+    return
+  }
+  if (isClearVoiceActive()) {
+    void stopClearVoice()
+    return
+  }
+  if (isCopilotConversationActive()) {
+    void stopCopilotConversation()
+    return
+  }
+  while (viewHistory.length > 0) {
+    const prev = viewHistory.pop()
+    if (prev && prev !== currentView) {
+      currentView = prev
+      return
+    }
+  }
+  if (currentView !== 'home') {
+    currentView = 'home'
+    return
+  }
+  if (isNavActive()) {
+    currentView = 'nav'
+    return
+  }
+  currentView = 'home'
+}
 let homeFavIndex = -1
 let launchedFromHome = false
 let activeCategory: HubCategoryId | null = null
@@ -772,16 +841,17 @@ function buildCopilotBodyLines(): string[] {
   const res = getLatestSpanishResult()
   const meta = getCopilotLangMeta(res?.lang ?? getCopilotLang())
   if (!res) return []
+  const safe = (t: string) => t
   if (res.mode === 'them') {
     return [
-      ...wrapText(res.english, FULL_COLS, 'EN: '),
-      ...(res.replies[0] ? wrapText(res.replies[0], FULL_COLS, '1› ') : []),
-      ...(res.replies[1] ? wrapText(res.replies[1], FULL_COLS, '2› ') : []),
+      ...wrapText(safe(res.english), FULL_COLS, 'EN: '),
+      ...(res.replies[0] ? wrapText(safe(res.replies[0]), FULL_COLS, '1› ') : []),
+      ...(res.replies[1] ? wrapText(safe(res.replies[1]), FULL_COLS, '2› ') : []),
     ]
   }
   return [
-    ...wrapText(res.spanishPhrase, FULL_COLS, `${meta.short}: `),
-    ...(res.pronunciation ? wrapText(res.pronunciation, FULL_COLS, 'SAY: ') : []),
+    ...wrapText(safe(res.spanishPhrase), FULL_COLS, `${meta.short}: `),
+    ...(res.pronunciation ? wrapText(safe(res.pronunciation), FULL_COLS, 'SAY: ') : []),
   ]
 }
 
@@ -1030,11 +1100,13 @@ registerGlassesVoiceBridge((cmd) => {
     return
   }
   if (cmd.screen === 'clear-voice-start') {
+    if (isCopilotConversationActive()) void stopCopilotConversation()
     shadeOpen = false
     void startClearVoice()
     return
   }
   if (cmd.screen === 'movie-mode-start') {
+    if (isCopilotConversationActive()) void stopCopilotConversation()
     shadeOpen = false
     void startMovieMode()
     return
@@ -1049,18 +1121,27 @@ registerGlassesVoiceBridge((cmd) => {
     return
   }
   if (cmd.screen === 'copilot-conv-stop') {
-    void stopCopilotConversation()
+    if (isCopilotConversationActive()) {
+      copilotConvScrollOffset = 0
+      void stopCopilotConversation()
+    } else if (currentView === 'spanish') {
+      goBackGlassView()
+    }
     return
   }
   shadeOpen = false
+  if (cmd.screen === 'back') {
+    goBackGlassView()
+    return
+  }
   if (cmd.screen === 'home') {
     activeCategory = null
-    currentView = 'home'
+    navigateGlassView('home')
     return
   }
   if (cmd.screen === 'hub') {
     activeCategory = null
-    currentView = 'hub'
+    navigateGlassView('hub')
     return
   }
   if (cmd.screen === 'exit-hub') {
@@ -1072,18 +1153,25 @@ registerGlassesVoiceBridge((cmd) => {
   if (cmd.screen === 'voice-commands') {
     voiceCmdsReturnView = currentView === 'hub' ? 'hub' : 'home'
     voiceCmdsScrollOffset = 0
-    currentView = 'voice-commands'
+    navigateGlassView('voice-commands')
     return
   }
   if (cmd.screen === 'messages') {
-    currentView = 'messages'
+    navigateGlassView('messages')
     activeThreadContact = cmd.contact ?? null
     threadReplyArmed = true
     threadScrollOffset = 0
     return
   }
-  currentView = cmd.screen
+  if (cmd.screen === 'search') {
+    setSearchCursor(0)
+    navigateGlassView('search')
+    return
+  }
+  navigateGlassView(cmd.screen)
 })
+
+registerActiveViewGetter(() => currentView)
 
 function getActiveShadeWidgets(): ShadeWidgetId[] {
   const prefs = getHubPrefs()
@@ -1097,6 +1185,7 @@ function isAtTopRow(highlightedIndex: number): boolean {
   if (currentView === 'home') return false
   if (currentView === 'voice-commands') return voiceCmdsScrollOffset <= 0
   if (currentView === 'o3') return getO3Cursor() <= 0
+  if (currentView === 'search') return getSearchCursor() <= 0
   if (currentView === 'grok') {
     return getActiveGrokSessionId() || isGrokBusy()
       ? getGrokCursor() <= 0
@@ -1480,6 +1569,7 @@ interface Om3gaHomeClockTile {
 interface Om3gaHomeSpec {
   topText: string
   topX: number
+  recText: string
   dateText: string
   dateX: number
   statusText: string
@@ -1727,6 +1817,7 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
   const clockTile = renderHomeClockTile(parts, bLvl)
   if (!clockTile) return null
 
+  const recBadge = getDictationHudBadge()
   const topText = homeFavIndex === -2 ? '[Go to Dashboard ›]' : ' Go to Dashboard ›'
   const topX = centeredX('[Go to Dashboard ›]')
   const dateX = centeredX(dateStr.replace(/\d/g, '8'))
@@ -1736,13 +1827,14 @@ function buildOm3gaHomeSpec(): Om3gaHomeSpec | null {
   return {
     topText,
     topX,
+    recText: recBadge || ' ',
     dateText: dateStr,
     dateX,
     statusText: statusStr,
     statusX,
     favText: fav.text,
     favX,
-    layoutKey: `v3-xstable|${topX}|${dateX}|${statusX}|${favX}`,
+    layoutKey: `v4-xstable-rec|${topX}|${dateX}|${statusX}|${favX}`,
     textColor: getDisplayTextColor(),
     clockImageKey: `fast1-thin200|${parts.full}|${bLvl}`,
     clockTile,
@@ -1772,26 +1864,430 @@ function renderHomeTextFallback() {
 if (typeof window !== 'undefined') {
   ;(window as unknown as Record<string, unknown>).__om3gaGetHomeSpec = buildOm3gaHomeSpec
 }
+interface Om3gaNavMapTile {
+  id: number
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+  bytes: Uint8Array
+}
+
+interface Om3gaNavVisualSpec {
+  layoutKey: string
+  textColor: number
+  topText: string
+  subText: string
+  bottomText: string
+  mapImageKey: string
+  mapTiles: Om3gaNavMapTile[]
+  fallbackTile?: Om3gaNavMapTile
+}
+
+const NAV_MAP_W = 576
+const NAV_MAP_H = 144
+const NAV_TILE_W = 288
+const NAV_MAP_MIN_INTERVAL_MS = 1500
+let cachedNavMapPosKey = ''
+let cachedNavMapImageKey = ''
+let cachedNavMapAt = 0
+let cachedNavMapTiles: Om3gaNavMapTile[] | null = null
+let cachedNavMapFallbackTile: Om3gaNavMapTile | null = null
+
+function navBrightnessMaxVal(level: number): number {
+  const table = [96, 136, 176, 216, 255]
+  const idx = Math.max(0, Math.min(4, Math.round(level) - 1))
+  return table[idx] ?? 216
+}
+
+function quantize4BitGreenGray(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const img = ctx.getImageData(0, 0, w, h)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d[i + 1]!
+    const q = v < 18 ? 0 : Math.min(255, Math.round(v / 17) * 17)
+    d[i] = q
+    d[i + 1] = q
+    d[i + 2] = q
+    d[i + 3] = 255
+  }
+  ctx.putImageData(img, 0, 0)
+}
+
+function buildNavUrgentAlertText(): string {
+  const activeCall = getLiveCallAlert()
+  if (activeCall) {
+    return truncate(`☎ CALL: ${activeCall.call.caller} · "Omega, answer"`, FULL_COLS)
+  }
+  const wakeFlash = getVoiceWakeHudBanner()
+  if (wakeFlash) {
+    return truncate(wakeFlash, FULL_COLS)
+  }
+  const now = Date.now()
+  const latestSms = getCachedSms().find(
+    (m) =>
+      m.direction !== 'out' &&
+      now - m.ts >= 0 &&
+      now - m.ts <= 8000 &&
+      isVerifiedContactRecord(m.sender, m.address, m.isContact)
+  )
+  if (latestSms) {
+    return truncate(`✉ ${latestSms.sender}: ${latestSms.body}`, FULL_COLS)
+  }
+  return ''
+}
+
+function sliceTileBytes(src: HTMLCanvasElement, sx: number, w: number, h: number): Uint8Array {
+  const tc = document.createElement('canvas')
+  tc.width = w
+  tc.height = h
+  const tctx = tc.getContext('2d')
+  if (!tctx) return new Uint8Array(0)
+  tctx.drawImage(src, sx, 0, w, h, 0, 0, w, h)
+  return dataUrlToBytes(tc.toDataURL('image/png'))
+}
+
+function scaleCanvasBytes(src: HTMLCanvasElement, dw: number, dh: number): Uint8Array {
+  const tc = document.createElement('canvas')
+  tc.width = dw
+  tc.height = dh
+  const tctx = tc.getContext('2d')
+  if (!tctx) return new Uint8Array(0)
+  tctx.fillStyle = '#000000'
+  tctx.fillRect(0, 0, dw, dh)
+  tctx.drawImage(src, 0, 0, src.width, src.height, 0, 0, dw, dh)
+  quantize4BitGreenGray(tctx, dw, dh)
+  return dataUrlToBytes(tc.toDataURL('image/png'))
+}
+
+function renderG2NavMapTiles(
+  route: NonNullable<ReturnType<typeof getActiveNavRoute>>,
+  bLvl: number
+): { tiles: Om3gaNavMapTile[]; fallbackTile: Om3gaNavMapTile; imageKey: string } | null {
+  const now = Date.now()
+  const posLat = route.currentLat ?? route.originLat
+  const posLon = route.currentLon ?? route.originLon
+  const hdg = route.headingDeg ?? 0
+  const posKey = [
+    route.destinationLabel,
+    route.currentStepIndex,
+    Math.round(posLat * 20000),
+    Math.round(posLon * 20000),
+    Math.round(hdg / 4),
+    Math.round(route.distanceToNextMeters / 10),
+    bLvl,
+  ].join('|')
+
+  if (cachedNavMapTiles && cachedNavMapFallbackTile) {
+    if (posKey === cachedNavMapPosKey) {
+      return { tiles: cachedNavMapTiles, fallbackTile: cachedNavMapFallbackTile, imageKey: cachedNavMapImageKey }
+    }
+    if (now - cachedNavMapAt < NAV_MAP_MIN_INTERVAL_MS) {
+      return { tiles: cachedNavMapTiles, fallbackTile: cachedNavMapFallbackTile, imageKey: cachedNavMapImageKey }
+    }
+  }
+
+  try {
+    const W = NAV_MAP_W
+    const H = NAV_MAP_H
+    const c = document.createElement('canvas')
+    c.width = W
+    c.height = H
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+
+    const maxVal = navBrightnessMaxVal(bLvl)
+    const shade = (ratio: number) => {
+      const v = Math.max(0, Math.min(255, Math.round(maxVal * ratio)))
+      return `rgb(${v},${v},${v})`
+    }
+
+    // Pure transparent black background — zero box/corner borders
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, W, H)
+
+    const rad = (hdg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const mPerLon = 111320 * Math.cos((posLat * Math.PI) / 180)
+    const lookAhead = Math.max(180, Math.min(1100, route.distanceToNextMeters * 1.45))
+    const lookBack = lookAhead * 0.22
+    const rangeSide = lookAhead * 1.45
+
+    const project = (la: number, lo: number) => {
+      const east = (lo - posLon) * mPerLon
+      const north = (la - posLat) * 111320
+      const rx = east * cos - north * sin
+      const ry = east * sin + north * cos
+      const yNorm = (ry + lookBack) / (lookAhead + lookBack)
+      const persp = 1 / (1 + Math.max(0, yNorm) * 0.30)
+      return {
+        rx,
+        ry,
+        sx: W / 2 + (rx / rangeSide) * (W * 0.46) * persp,
+        sy: H - 10 - yNorm * (H - 18),
+      }
+    }
+
+    const coords =
+      route.routeCoords.length > 0
+        ? route.routeCoords
+        : [
+            [posLat, posLon] as [number, number],
+            [route.destLat, route.destLon] as [number, number],
+          ]
+    const pts = coords.map(([la, lo]) => project(la, lo))
+
+    let closestIdx = 0
+    let bestD2 = Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i]!
+      const d2 = p.rx * p.rx + p.ry * p.ry
+      if (d2 < bestD2) {
+        bestD2 = d2
+        closestIdx = i
+      }
+    }
+
+    // Traveled road behind vehicle (dim thin line)
+    if (closestIdx > 0) {
+      ctx.beginPath()
+      for (let i = 0; i <= closestIdx; i++) {
+        const p = pts[i]!
+        if (i === 0) ctx.moveTo(p.sx, p.sy)
+        else ctx.lineTo(p.sx, p.sy)
+      }
+      ctx.strokeStyle = shade(0.30)
+      ctx.lineWidth = 2.5
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+    }
+
+    // Subtle dim junction continuation stubs at upcoming turns
+    const upcomingSteps = route.steps.slice(route.currentStepIndex, route.currentStepIndex + 2)
+    ctx.strokeStyle = shade(0.36)
+    ctx.lineWidth = 2
+    ctx.lineCap = 'round'
+    for (const st of upcomingSteps) {
+      const stPt = project(st.lat, st.lon)
+      if (stPt.sx < -16 || stPt.sx > W + 16 || stPt.sy < -16 || stPt.sy > H + 16) continue
+      let nearI = closestIdx
+      let nearD = Infinity
+      for (let i = closestIdx; i < pts.length; i++) {
+        const dx = pts[i]!.sx - stPt.sx
+        const dy = pts[i]!.sy - stPt.sy
+        const d = dx * dx + dy * dy
+        if (d < nearD) {
+          nearD = d
+          nearI = i
+        }
+      }
+      if (nearI > 0) {
+        const prev = pts[Math.max(0, nearI - 2)]!
+        const vx = stPt.sx - prev.sx
+        const vy = stPt.sy - prev.sy
+        const len = Math.hypot(vx, vy)
+        if (len > 3) {
+          const ux = vx / len
+          const uy = vy / len
+          ctx.beginPath()
+          ctx.moveTo(stPt.sx, stPt.sy)
+          ctx.lineTo(stPt.sx + ux * 24, stPt.sy + uy * 24)
+          ctx.stroke()
+        }
+      }
+    }
+
+    // Active route ahead: soft outer casing + bright thick green ribbon
+    if (closestIdx < pts.length - 1) {
+      ctx.beginPath()
+      for (let i = closestIdx; i < pts.length; i++) {
+        const p = pts[i]!
+        if (i === closestIdx) ctx.moveTo(p.sx, p.sy)
+        else ctx.lineTo(p.sx, p.sy)
+      }
+      ctx.strokeStyle = shade(0.38)
+      ctx.lineWidth = 9.5
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+
+      ctx.strokeStyle = shade(1.0)
+      ctx.lineWidth = 4.5
+      ctx.stroke()
+    }
+
+    // Upcoming maneuver nodes
+    upcomingSteps.forEach((st, idx) => {
+      const tp = project(st.lat, st.lon)
+      if (tp.sx < -10 || tp.sx > W + 10 || tp.sy < -10 || tp.sy > H + 10) return
+      ctx.beginPath()
+      ctx.arc(tp.sx, tp.sy, idx === 0 ? 7.5 : 4.5, 0, Math.PI * 2)
+      ctx.fillStyle = '#000000'
+      ctx.fill()
+      ctx.lineWidth = idx === 0 ? 2.5 : 1.8
+      ctx.strokeStyle = idx === 0 ? shade(1.0) : shade(0.65)
+      ctx.stroke()
+      if (idx === 0) {
+        ctx.beginPath()
+        ctx.arc(tp.sx, tp.sy, 2.5, 0, Math.PI * 2)
+        ctx.fillStyle = shade(1.0)
+        ctx.fill()
+      }
+    })
+
+    // Destination bullseye when visible
+    const dp = project(route.destLat, route.destLon)
+    if (dp.sx >= 6 && dp.sx <= W - 6 && dp.sy >= 6 && dp.sy <= H - 6) {
+      ctx.beginPath()
+      ctx.arc(dp.sx, dp.sy, 8, 0, Math.PI * 2)
+      ctx.strokeStyle = shade(1.0)
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(dp.sx, dp.sy, 3, 0, Math.PI * 2)
+      ctx.fillStyle = shade(1.0)
+      ctx.fill()
+    }
+
+    // Heading-up vehicle chevron
+    const car = project(posLat, posLon)
+    ctx.save()
+    ctx.translate(car.sx, Math.min(H - 14, Math.max(18, car.sy)))
+    ctx.beginPath()
+    ctx.moveTo(0, -11)
+    ctx.lineTo(8.5, 9)
+    ctx.lineTo(0, 4)
+    ctx.lineTo(-8.5, 9)
+    ctx.closePath()
+    ctx.lineWidth = 3.2
+    ctx.strokeStyle = '#000000'
+    ctx.stroke()
+    ctx.fillStyle = shade(1.0)
+    ctx.fill()
+    ctx.restore()
+
+    quantize4BitGreenGray(ctx, W, H)
+
+    const tiles: Om3gaNavMapTile[] = [
+      {
+        id: 2,
+        name: 'nav-map-l',
+        x: 0,
+        y: 84,
+        w: NAV_TILE_W,
+        h: H,
+        bytes: sliceTileBytes(c, 0, NAV_TILE_W, H),
+      },
+      {
+        id: 3,
+        name: 'nav-map-r',
+        x: NAV_TILE_W,
+        y: 84,
+        w: NAV_TILE_W,
+        h: H,
+        bytes: sliceTileBytes(c, NAV_TILE_W, NAV_TILE_W, H),
+      },
+    ]
+    const fallbackTile: Om3gaNavMapTile = {
+      id: 2,
+      name: 'nav-map',
+      x: 188,
+      y: 84,
+      w: 200,
+      h: 100,
+      bytes: scaleCanvasBytes(c, 200, 100),
+    }
+    const imageKey = `g2nav4bit-dual|${posKey}|${Math.floor(now / 1500)}`
+    cachedNavMapPosKey = posKey
+    cachedNavMapImageKey = imageKey
+    cachedNavMapAt = now
+    cachedNavMapTiles = tiles
+    cachedNavMapFallbackTile = fallbackTile
+    return { tiles, fallbackTile, imageKey }
+  } catch {
+    return cachedNavMapTiles && cachedNavMapFallbackTile
+      ? { tiles: cachedNavMapTiles, fallbackTile: cachedNavMapFallbackTile, imageKey: cachedNavMapImageKey }
+      : null
+  }
+}
+
+function buildOm3gaNavVisualSpec(): Om3gaNavVisualSpec | null {
+  if (currentView !== 'nav') return null
+  if (isDisplayOff()) return null
+  if (getVoiceWakeOverlayState() !== 'off') return null
+  if (isClearVoiceActive()) return null
+  if (isCopilotConversationActive()) return null
+  if (shadeOpen) return null
+  if (!getHubPrefs().navGlassesVisual) return null
+
+  const route = getActiveNavRoute()
+  if (!route || route.arrived) return null
+
+  const curStep = route.steps[route.currentStepIndex] ?? route.steps[0]
+  if (!curStep) return null
+  const nextStep = route.steps[route.currentStepIndex + 1]
+  const distStr =
+    route.distanceToNextMeters <= 45
+      ? 'TURN NOW'
+      : formatNavDistance(route.distanceToNextMeters)
+
+  const bLvl = getDisplayBrightnessLevel()
+  const rendered = renderG2NavMapTiles(route, bLvl)
+  if (!rendered) return null
+
+  const topText = truncate(`${curStep.glyph} ${curStep.cueShort} · ${distStr} · ${curStep.roadName}`, FULL_COLS)
+  const subBase = nextStep
+    ? `Then: ${nextStep.glyph} ${nextStep.cueShort} · ${nextStep.roadName}`
+    : `→ ${route.destinationLabel}`
+  const recBadge = getDictationHudBadge()
+  const subText = recBadge
+    ? fitHeader(truncate(subBase, Math.max(10, FULL_COLS - recBadge.length - 2)), recBadge)
+    : truncate(subBase, FULL_COLS)
+
+  const spdPart = route.simulating ? '▶ SIM' : formatNavSpeed(route.speedMps)
+  const metaText = truncate(
+    `${spdPart} · ${formatNavRemainingShort(route.remainingMeters)} left · ETA ${formatNavEta(route.remainingSec)}`,
+    FULL_COLS
+  )
+  const urgentAlert = buildNavUrgentAlertText()
+  const bottomText = urgentAlert || metaText
+
+  return {
+    layoutKey: 'g2-nav-4bit-dual-v2',
+    textColor: getDisplayTextColor(),
+    topText,
+    subText,
+    bottomText,
+    mapImageKey: rendered.imageKey,
+    mapTiles: rendered.tiles,
+    fallbackTile: rendered.fallbackTile,
+  }
+}
+
+if (typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__om3gaGetNavVisualSpec = buildOm3gaNavVisualSpec
+}
+
 
 function renderCopilotConversationScreen() {
   const conv = getCopilotConversationState()
   const meta = getCopilotLangMeta(conv.lang)
-  const spk = getHubPrefs().copilotSpeakAloud ? ' 🔊' : ''
-  const hdr = fitHeader('◆ CO-PILOT CONVERSATION MODE', `${meta.short}${spk}`)
+  const spk = getHubPrefs().copilotSpeakAloud ? ' SPK' : ''
+  const hdr = fitHeader('◆ CO-PILOT CONVERSATION', `${meta.short}${spk}`)
 
   const feed: string[] = []
   for (const e of conv.entries) {
+    const isLkt = false
+    const safe = (t: string) => (isLkt ? sanitizeForG2Lens(t) : t)
     if (e.speaker === 'them') {
-      feed.push(...wrapText(e.english, FULL_COLS, 'THEM: '))
+      const enTxt = safe(e.english)
+      if (enTxt) feed.push(...wrapText(enTxt, FULL_COLS, 'THEM: '))
     } else {
-      feed.push(...wrapText(e.english, FULL_COLS, 'YOU: '))
-      const auditOut =
-        e.lang === 'zh'
-          ? e.pronunciation || e.target
-          : e.target
-      if (auditOut) {
-        feed.push(...wrapText(auditOut, FULL_COLS, '-> '))
-      }
+      const enTxt = safe(e.english)
+      if (enTxt) feed.push(...wrapText(enTxt, FULL_COLS, 'YOU: '))
     }
   }
 
@@ -1828,8 +2324,74 @@ function buildClearVoiceMultiRows(): { layoutKey: string; rows: ClearVoiceRowSpe
   if (!isClearVoiceActive()) return null
 
   const cv = getClearVoiceState()
-  // When Dim Own Voice is OFF or in Movie Mode, use the clean single-container layout
-  if (!cv.dimOwnVoice || cv.movieMode) return null
+  // Movie Mode v2: dedicated movable multi-row layout (default top-half downward scroll, full 0-100% vertical travel)
+  if (cv.movieMode) {
+    const activeColor = getDisplayTextColor()
+    const wrapped = buildFlowingClearVoiceLines(cv.entries)
+    const W = 576
+    const yTop = Math.round((Math.max(0, Math.min(100, cv.moviePosPct)) / 100) * 148)
+    const bLvl = getDisplayBrightnessLevel()
+    const micTag = cv.movieMicSource === 'phone' ? 'PHONE' : 'G2'
+    const recBadge = getDictationHudBadge()
+    const baseHdr = cv.statusFlash
+      ? truncate(cv.statusFlash, FULL_COLS)
+      : cv.frozen
+        ? `MOVIE MODE CC · PAUSED · L${bLvl}`
+        : `MOVIE MODE CC · L${bLvl} · ${micTag}`
+    const hdrText = recBadge ? fitHeader(truncate(baseHdr, 31), recBadge) : baseHdr
+    const rows: ClearVoiceRowSpec[] = [
+      {
+        id: 10,
+        name: 'cv_mh',
+        x: 0,
+        y: yTop,
+        w: W,
+        h: 26,
+        content: hdrText,
+        textColor: activeColor,
+        isEventCapture: 0,
+      },
+    ]
+    const VISIBLE = 4
+    const rowY = [yTop + 26, yTop + 54, yTop + 82, yTop + 110]
+    if (wrapped.length === 0) {
+      const waitTxt = cv.micError ? cv.micError : cv.blinkOn ? '[Movie CC Ready]' : ' '
+      for (let i = 0; i < VISIBLE; i++) {
+        rows.push({
+          id: 11 + i,
+          name: `cv_mr${i}`,
+          x: 0,
+          y: rowY[i]!,
+          w: W,
+          h: 28,
+          content: i === 0 ? centerHudLine(waitTxt) : ' ',
+          textColor: activeColor,
+          isEventCapture: 0,
+        })
+      }
+    } else {
+      const slice = wrapped.slice(-VISIBLE)
+      // Top-down fill: captions appear at the top row and scroll downward toward the middle
+      while (slice.length < VISIBLE) slice.push({ text: ' ', isSelf: false })
+      for (let i = 0; i < VISIBLE; i++) {
+        rows.push({
+          id: 11 + i,
+          name: `cv_mr${i}`,
+          x: 0,
+          y: rowY[i]!,
+          w: W,
+          h: 28,
+          content: slice[i]!.text,
+          textColor: activeColor,
+          isEventCapture: 0,
+        })
+      }
+    }
+    return { layoutKey: `cv_movie_${yTop}_c${activeColor}`, rows }
+  }
+
+  // When Dim Own Voice is OFF in normal ClearVoice, use the clean single-container layout
+  if (!cv.dimOwnVoice) return null
 
   const activeColor = getDisplayTextColor()
   const dimColor = getOwnVoiceDimTextColor()
@@ -2166,6 +2728,66 @@ function renderO3View() {
       String(pNum + 1)
   } else {
     footer = '[2tap: speak] · up: p.' + String(pNum - 1) + ' · dn: exit'
+  }
+
+  lines.push(line(footer, 'meta'))
+  return { lines }
+}
+
+function renderSearchView() {
+  const turn = getLatestSearchTurn()
+  const busy = isSearchBusy()
+  const pageCount = Math.max(1, turn?.pages?.length ?? 1)
+  const cur = Math.max(0, Math.min(getSearchCursor(), pageCount))
+  const onBack = cur === pageCount
+  const pageIdx = Math.min(cur, pageCount - 1)
+  const clock = currentClock()
+
+  const titleText = busy
+    ? 'SEARCHING'
+    : turn?.query
+      ? truncate(turn.query, 20)
+      : 'OMEGA SEARCH'
+  const pgSuffix = !busy && turn && pageCount > 1 ? ` · P.${pageIdx + 1}/${pageCount}` : ''
+  const hdr = fitHeader(`◆ ${titleText}${pgSuffix}`, clock)
+  const lines = [line(hdr)]
+
+  if (busy) {
+    const q = getSearchBusyQuery()
+    const qShort = q.length > 34 ? q.slice(0, 33) + '…' : q
+    lines.push(line(`◐ Searching (${getSearchBusySec()}s)…`))
+    if (qShort) lines.push(line(qShort))
+  } else if (turn) {
+    const pg = turn.pages[pageIdx] ?? []
+    for (const r of pg.slice(0, 7)) {
+      lines.push(line(r))
+    }
+  } else {
+    lines.push(line('Say "Omega, search <question>"'))
+    lines.push(line('or double-tap to speak a search.'))
+  }
+
+  while (lines.length < 8) lines.push(line(''))
+
+  const pNum = pageIdx + 1
+  let footer = ''
+  if (busy) {
+    footer = onBack
+      ? '[← 2tap: back] · swipe up: wait'
+      : '◐ Searching web… · swipe dn: back'
+  } else if (onBack) {
+    footer =
+      turn && pageCount > 1
+        ? `[← 2tap: back] · swipe up: p.${pageCount}`
+        : '[← 2tap: back] · swipe up: search'
+  } else if (!turn || pageCount <= 1) {
+    footer = '[2tap: search] · swipe dn: back'
+  } else if (pNum === 1) {
+    footer = '[2tap: search] · swipe dn: page 2'
+  } else if (pNum < pageCount) {
+    footer = `[2tap: search] · up: p.${pNum - 1} · dn: p.${pNum + 1}`
+  } else {
+    footer = `[2tap: search] · up: p.${pNum - 1} · dn: back`
   }
 
   lines.push(line(footer, 'meta'))
@@ -2704,58 +3326,79 @@ function renderDriveNavView(highlightedIndex: number) {
   }
 
   if (route) {
+    void ACTIVE_NAV_ACTIONS
+    void formatNavSpeed
+    void formatNavRemainingShort
+    void formatNavEta
     const curStep = route.steps[route.currentStepIndex] ?? route.steps[0]!
-    const nextStep = route.steps[route.currentStepIndex + 1]
-    const turnLine = route.arrived
-      ? truncate(`◎ ARRIVED: ${route.destinationLabel.toUpperCase()}`, FULL_COLS)
-      : truncate(
-          `${curStep.glyph} ${curStep.cueShort} ${
-            route.distanceToNextMeters <= 45
-              ? '— TURN NOW!'
-              : 'IN ' + formatNavDistance(route.distanceToNextMeters)
-          }`,
-          FULL_COLS
+    const step2 = route.steps[route.currentStepIndex + 1]
+    const step3 = route.steps[route.currentStepIndex + 2]
+
+    // Non-interrupting bottom flash for incoming calls, voice action confirmation, or fresh SMS
+    let alertBanner = ''
+    const activeCall = getLiveCallAlert()
+    if (activeCall) {
+      alertBanner = truncate(`☎ CALL: ${activeCall.call.caller} · "Omega, answer"`, FULL_COLS)
+    } else {
+      const wakeFlash = getVoiceWakeHudBanner()
+      if (wakeFlash) {
+        alertBanner = truncate(wakeFlash, FULL_COLS)
+      } else {
+        const now = Date.now()
+        const latestSms = getCachedSms().find(
+          (m) =>
+            m.direction !== 'out' &&
+            now - m.ts >= 0 &&
+            now - m.ts <= 8000 &&
+            isVerifiedContactRecord(m.sender, m.address, m.isContact)
         )
-    const roadLine = route.arrived
-      ? truncate('⠀⠀You have reached your destination', FULL_COLS)
-      : truncate(`⠀⠀onto ${curStep.roadName}`, FULL_COLS)
-    const nextLine =
-      !route.arrived && nextStep
-        ? truncate(
-            `⠀⠀Next: ${nextStep.glyph} ${nextStep.cueShort} · ${nextStep.roadName}`,
-            FULL_COLS
-          )
-        : route.simulating
-          ? '⠀⠀Mode: ▶ Demo Sim (55 MPH)'
-          : ''
-    const telemLine = truncate(
-      `${formatNavSpeed(route.speedMps)} · ${formatNavRemainingShort(route.remainingMeters)} · ETA ${formatNavEta(route.remainingSec)}`,
-      FULL_COLS
-    )
-    const destLine = truncate(`Dest: ${route.destinationLabel}`, FULL_COLS)
-
-    const actTotal = ACTIVE_NAV_ACTIONS.length
-    const sel = Math.max(0, Math.min(highlightedIndex, actTotal - 1))
-    const startAct = sel >= 3 ? sel - 2 : 0
-
-    const lines = [
-      line(hdr),
-      line(turnLine),
-      line(roadLine),
-      line(nextLine),
-      line(telemLine),
-      line(destLine),
-    ]
-
-    for (let k = 0; k < 3; k++) {
-      const ai = startAct + k
-      if (ai >= actTotal) break
-      const lbl: string = ACTIVE_NAV_ACTIONS[ai]!
-      lines.push(line(ai === sel ? `[${lbl}]` : ` ${lbl}`))
+        if (latestSms) {
+          alertBanner = truncate(`✉ ${latestSms.sender}: ${latestSms.body}`, FULL_COLS)
+        } else {
+          const recBadge = getDictationHudBadge()
+          if (recBadge) alertBanner = truncate(`${recBadge} · "Omega, stop dictation"`, FULL_COLS)
+        }
+      }
     }
 
+    if (route.arrived) {
+      const lines = [
+        line(truncate(`◎ ARRIVED: ${route.destinationLabel.toUpperCase()}`, FULL_COLS)),
+        line(''),
+        line(''),
+        line(''),
+        line(''),
+        line(''),
+        line(''),
+        line(''),
+        line(''),
+        line(alertBanner, alertBanner ? 'meta' : undefined),
+      ]
+      return { lines }
+    }
+
+    const distStr =
+      route.distanceToNextMeters <= 45
+        ? 'NOW'
+        : formatNavDistance(route.distanceToNextMeters)
+
+    // Default (Drive Visual OFF): Ultra-clean max 3 upcoming directions, zero clutter
+    const lines = [
+      line(truncate(`${curStep.glyph} ${curStep.cueShort} · ${distStr}`, FULL_COLS)),
+      line(truncate(`   ${curStep.roadName}`, FULL_COLS)),
+      line(''),
+    ]
+    if (step2) {
+      lines.push(line(truncate(`${step2.glyph} ${step2.cueShort} · ${formatNavDistance(step2.distanceMeters)}`, FULL_COLS)))
+      lines.push(line(truncate(`   ${step2.roadName}`, FULL_COLS)))
+      lines.push(line(''))
+    }
+    if (step3) {
+      lines.push(line(truncate(`${step3.glyph} ${step3.cueShort} · ${formatNavDistance(step3.distanceMeters)}`, FULL_COLS)))
+      lines.push(line(truncate(`   ${step3.roadName}`, FULL_COLS)))
+    }
     while (lines.length < 9) lines.push(line(''))
-    lines.push(line('swipe: controls · 2tap: select', 'meta'))
+    lines.push(line(alertBanner, alertBanner ? 'meta' : undefined))
     return { lines }
   }
 
@@ -2900,6 +3543,9 @@ function renderMainScreenInner(snapshot: AppSnapshot, nav: { highlightedIndex: n
     if (currentView === 'o3') {
       return renderO3View()
     }
+    if (currentView === 'search') {
+      return renderSearchView()
+    }
     if (currentView === 'grok') {
       if (getActiveGrokSessionId() || isGrokBusy()) {
         return renderGrokChatDetail()
@@ -2984,7 +3630,7 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       return renderVoiceWakeOverlay(wakeModel)
     }
     const liveCall = getLiveCallAlert()
-    if (liveCall) {
+    if (liveCall && !(currentView === 'nav' && isNavActive())) {
       return renderLiveCallAlertOverlay(liveCall)
     }
     if (shouldShowFirstRunWelcome()) {
@@ -3014,6 +3660,19 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       return {
         lines: [
           line(fitHeader(tabLbl, currentClock())),
+          ...base.lines.slice(1),
+        ],
+      }
+    }
+    const recBadge = getDictationHudBadge()
+    if (recBadge && !(currentView === 'nav' && isNavActive()) && base.lines.length > 0) {
+      const first = base.lines[0]!
+      const fRec = first as { text?: unknown; content?: unknown }
+      const rawText = typeof fRec.text === 'string' ? fRec.text : typeof fRec.content === 'string' ? fRec.content : ''
+      const leftText = rawText.replace(/\s+\d{1,2}:\d{2}(?:\s*[AP]M)?$/i, '').trim()
+      return {
+        lines: [
+          line(fitHeader(leftText || 'OM3GA', recBadge)),
           ...base.lines.slice(1),
         ],
       }
@@ -3299,6 +3958,36 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
         if (isWithinCancelCooldown()) return nav
         const ret = returnFromModule(currentView)
         return { ...nav, highlightedIndex: ret.index }
+      }
+      return nav
+    }
+    if (currentView === 'search') {
+      const turn = getLatestSearchTurn()
+      const pageCount = Math.max(1, turn?.pages?.length ?? 1)
+      if (action.type === 'HIGHLIGHT_MOVE') {
+        const cur = Math.max(0, Math.min(getSearchCursor(), pageCount))
+        const effDir = applyScrollDirection(action.direction)
+        const delta = effDir === 'up' ? -1 : 1
+        const next = Math.max(0, Math.min(pageCount, cur + delta))
+        setSearchCursor(next)
+        return { ...nav, highlightedIndex: next }
+      }
+      if (action.type === 'SELECT_HIGHLIGHTED') {
+        if (isWithinCancelCooldown()) return nav
+        const cur = Math.max(0, Math.min(getSearchCursor(), pageCount))
+        if (cur === pageCount) {
+          goBackGlassView()
+          return { ...nav, highlightedIndex: 0 }
+        }
+        if (!isSearchBusy()) {
+          setCustomVoiceIntent({ kind: 'search-ask' })
+          ctx.startNewRecording()
+        }
+        return nav
+      }
+      if (action.type === 'GO_BACK') {
+        goBackGlassView()
+        return { ...nav, highlightedIndex: 0 }
       }
       return nav
     }
@@ -3779,35 +4468,6 @@ export const mainScreen: GlassScreen<AppSnapshot, AppActions> = {
       }
 
       if (isNavActive()) {
-        const maxAct = ACTIVE_NAV_ACTIONS.length - 1
-        if (action.type === 'HIGHLIGHT_MOVE') {
-          return {
-            ...nav,
-            highlightedIndex: moveWithAccel(nav.highlightedIndex, action.direction, maxAct, 1),
-          }
-        }
-        if (action.type === 'SELECT_HIGHLIGHTED') {
-          if (isWithinCancelCooldown()) return nav
-          const sel = Math.max(0, Math.min(nav.highlightedIndex, maxAct))
-          if (sel === 0) {
-            currentView = 'hub'
-            return { ...nav, highlightedIndex: getHubIndexForModule('nav') }
-          }
-          if (sel === 1) {
-            stopDriveNavigation()
-            return { ...nav, highlightedIndex: 1 }
-          }
-          if (sel === 2) {
-            setActiveSmsRecipient(null)
-            setCustomVoiceIntent({ kind: 'nav-dest' })
-            ctx.startNewRecording()
-            return nav
-          }
-          if (sel === 3) {
-            void recalculateActiveRoute()
-            return nav
-          }
-        }
         if (action.type === 'GO_BACK') {
           const ret = returnFromModule('nav')
           return { ...nav, highlightedIndex: ret.index }

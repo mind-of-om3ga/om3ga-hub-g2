@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge, Button } from 'even-toolkit/web'
 import {
   subscribeDriveNav,
@@ -30,6 +30,8 @@ import {
   formatNavEta,
   type NavSuggestion,
 } from '../driveNavClient'
+import { getHubPrefs, subscribeHubConfig, updateHubPrefs } from '../hubConfig'
+import { NavPhoneMap } from './NavPhoneMap'
 
 function liftInputAboveKeyboard(el: HTMLElement | null) {
   if (!el) return
@@ -58,9 +60,19 @@ export function NavManagerCard() {
   const [modalErr, setModalErr] = useState<string | null>(null)
 
   const [localMsg, setLocalMsg] = useState<string | null>(null)
+  const [fullScreenMap, setFullScreenMap] = useState(() => Boolean(getActiveNavRoute()))
+  const hadRouteRef = useRef(Boolean(getActiveNavRoute()))
 
   useEffect(() => {
-    return subscribeDriveNav(() => setTick((n) => n + 1))
+    const u1 = subscribeDriveNav(() => {
+      const hasNow = Boolean(getActiveNavRoute())
+      if (hasNow && !hadRouteRef.current) setFullScreenMap(true)
+      if (!hasNow) setFullScreenMap(false)
+      hadRouteRef.current = hasNow
+      setTick((n) => n + 1)
+    })
+    const u2 = subscribeHubConfig(() => setTick((n) => n + 1))
+    return () => { u1(); u2() }
   }, [])
 
   // Debounced live address & POI autocomplete for main destination bar (300ms)
@@ -119,6 +131,7 @@ export function NavManagerCard() {
   const recents = getRecentNavDests()
   const unit = getNavUnit()
   const voiceOn = isNavVoiceGuidanceEnabled()
+  const prefs = getHubPrefs()
 
   async function handleStartQuery(targetQuery?: string) {
     if (isNavVoiceGuidanceEnabled()) unlockNavSpeech()
@@ -187,6 +200,10 @@ export function NavManagerCard() {
 
   const curStep = route ? route.steps[route.currentStepIndex] : null
   const nextStep = route ? route.steps[route.currentStepIndex + 1] : null
+
+  if (route && fullScreenMap) {
+    return <NavPhoneMap route={route} onMinimize={() => setFullScreenMap(false)} />
+  }
 
   return (
     <div className="space-y-3">
@@ -326,6 +343,51 @@ export function NavManagerCard() {
               KM/H
             </Button>
           </div>
+        </div>
+
+        {/* G2 Glasses HUD Mode (Default OFF = Clean 3-Turn Text Only) */}
+        <div className="flex items-center justify-between gap-2 rounded border border-white/15 bg-black/15 px-2.5 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold">Glasses Drive Visual (Optional)</div>
+            <div className="text-[11px] text-text-dim leading-snug">
+              {prefs.navGlassesVisual
+                ? 'ON — glasses show only the next turn at the top plus a live road/exit visual.'
+                : 'OFF (default) — ultra-clean lenses with max 3 upcoming turns and zero hint clutter.'}
+            </div>
+            <div className="text-[10px] text-text-dim/85 pt-0.5">
+              Glasses controls: double-tap or say &quot;Omega, go home&quot; to exit · &quot;Omega, stop navigation&quot; to end.
+            </div>
+          </div>
+          <Button
+            variant={prefs.navGlassesVisual ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => updateHubPrefs({ navGlassesVisual: !prefs.navGlassesVisual })}
+          >
+            {prefs.navGlassesVisual ? 'ON' : 'OFF'}
+          </Button>
+        </div>
+
+        {/* Phone Default Driving View Toggle */}
+        <div className="flex items-center justify-between gap-2 rounded border border-white/15 bg-black/15 px-2.5 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold">Phone Driving Screen</div>
+            <div className="text-[11px] text-text-dim leading-snug">
+              {prefs.navPhoneViewMode !== 'text'
+                ? 'Visual map (default) — opens 100% full-screen with live route path.'
+                : 'Turn-by-turn only — full-screen step list without map.'}
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              updateHubPrefs({
+                navPhoneViewMode: prefs.navPhoneViewMode === 'text' ? 'visual' : 'text',
+              })
+            }
+          >
+            {prefs.navPhoneViewMode === 'text' ? 'Turn-by-Turn' : 'Visual Map'}
+          </Button>
         </div>
 
         {/* Optional Spoken Voice Guidance (Default OFF — Phone / AirPods / Car Bluetooth) */}
@@ -518,6 +580,14 @@ export function NavManagerCard() {
           </div>
 
           <div className="pt-1 border-t border-white/10 space-y-2">
+            <Button
+              variant="secondary"
+              size="default"
+              className="w-full min-h-[44px] font-bold"
+              onClick={() => setFullScreenMap(true)}
+            >
+              ⛶ Open Full-Screen Driving View
+            </Button>
             <Button
               variant="secondary"
               size="default"

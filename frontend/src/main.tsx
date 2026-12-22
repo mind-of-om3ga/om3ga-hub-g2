@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router'
 import { App } from './App'
 import { installLifecycleTeardown } from './lifecycleTeardown'
+import { installRingEventFilter } from './ringFilter'
 import './app.css'
 
 function showFatal(msg: string) {
@@ -12,6 +13,7 @@ function showFatal(msg: string) {
   }
 }
 installLifecycleTeardown()
+installRingEventFilter()
 window.addEventListener('error', (e) => showFatal(String(e.error?.stack || e.message || e)))
 window.addEventListener('unhandledrejection', (e) => showFatal(String(e.reason?.stack || e.reason || e)))
 

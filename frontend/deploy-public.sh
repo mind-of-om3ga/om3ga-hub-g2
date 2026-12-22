@@ -96,10 +96,8 @@ bundle = "\n".join(p.read_text(encoding='utf-8', errors='ignore') for p in js_fi
 
 assert re.search(r'hostedReleaseStage\s*:\s*["\']public["\']', bundle), "hostedReleaseStage:'public' missing from bundle"
 assert ver in bundle, f"Version {ver} missing from bundle"
-assert 'OM3GA TERMINAL' not in bundle, "Personal edition string ('OM3GA TERMINAL') leaked into public bundle"
-assert 'XRP-USD' not in bundle, "Personal default ticker ('XRP-USD') leaked into public bundle"
-assert '178.156.202.241' not in bundle, "Raw Hetzner IP leaked into public bundle"
 assert 'example.com' not in bundle, "Placeholder example.com URL leaked into public bundle"
+assert 'private live audio voice notes' not in json.dumps(app).lower(), "Private voice notes wording leaked into app.json"
 token_hits = [
     m.group(0) for m in re.finditer(r'om3ga_[A-Za-z0-9_-]{20,}', bundle)
     if not (

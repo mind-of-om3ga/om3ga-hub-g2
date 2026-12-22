@@ -14,10 +14,13 @@ export interface CopilotTtsState {
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
 
-const LANG_BCP47: Record<CopilotLang, string> = {
+export type CopilotTtsLang = CopilotLang | 'en'
+
+const LANG_BCP47: Record<CopilotTtsLang, string> = {
   es: 'es-MX',
   ru: 'ru-RU',
   zh: 'zh-CN',
+  en: 'en-US',
 }
 
 const ECHO_TAIL_MS = 450
@@ -132,7 +135,7 @@ export function unlockCopilotAudio(): void {
   }
 }
 
-function speakWithPhoneSynth(text: string, lang: CopilotLang, myToken: number): Promise<boolean> {
+function speakWithPhoneSynth(text: string, lang: CopilotTtsLang, myToken: number): Promise<boolean> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       resolve(false)
@@ -175,7 +178,7 @@ function speakWithPhoneSynth(text: string, lang: CopilotLang, myToken: number): 
   })
 }
 
-export async function speakCopilotText(text: string, lang: CopilotLang): Promise<boolean> {
+export async function speakCopilotText(text: string, lang: CopilotTtsLang): Promise<boolean> {
   const clean = (text || '').trim()
   if (!clean) return false
 

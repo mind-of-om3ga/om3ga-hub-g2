@@ -24,6 +24,8 @@ import {
 import { store } from './store'
 
 export type ClearVoiceGate = 'wide' | 'table' | 'tight'
+export type MovieMicSource = 'phone' | 'glasses'
+export type MovieSensitivity = 'low' | 'normal' | 'high' | 'max'
 
 export interface ClearVoiceEntry {
   id: number
@@ -41,6 +43,9 @@ export interface ClearVoiceSettings {
   voiceprintThreshold: number
   clearView: boolean
   saveOnExit: boolean
+  movieMicSource: MovieMicSource
+  movieSensitivity: MovieSensitivity
+  moviePosPct: number
 }
 
 export interface ClearVoiceState {
@@ -79,6 +84,11 @@ export interface ClearVoiceState {
   selfSkippedCount: number
   statusFlash: string
   micError: string
+  movieMicSource: MovieMicSource
+  movieSensitivity: MovieSensitivity
+  moviePosPct: number
+  movieInputLevel: number
+  movieMicEngine: 'web-phone' | 'sdk-phone' | 'glasses'
 }
 
 interface ClearVoiceJob {
@@ -116,6 +126,27 @@ const GATE_PARAMS: Record<ClearVoiceGate, { mult: number; minThresh: number; sho
   tight: { mult: 3.0, minThresh: 0.0065, shortLabel: 'Tight', label: 'TIGHT' },
 }
 
+const MOVIE_SOFT_CUT_SAMPLES = Math.round(TARGET_SR * 0.90)
+const MOVIE_MAX_CHUNK_SAMPLES = Math.round(TARGET_SR * 1.65)
+const MOVIE_OVERLAP_SAMPLES = Math.round(TARGET_SR * 0.22)
+const MOVIE_SILENCE_CUT_MS = 180
+const MOVIE_MAX_QUEUE_LEN = 2
+
+const MOVIE_SENS_PARAMS: Record<
+  MovieSensitivity,
+  { mult: number; minThresh: number; gain: number; targetRms: number; maxBoost: number; label: string }
+> = {
+  low: { mult: 1.65, minThresh: 0.0024, gain: 1.15, targetRms: 0.085, maxBoost: 2.2, label: 'LOW' },
+  normal: { mult: 1.45, minThresh: 0.0016, gain: 1.85, targetRms: 0.11, maxBoost: 3.4, label: 'NORMAL' },
+  high: { mult: 1.28, minThresh: 0.0010, gain: 2.9, targetRms: 0.135, maxBoost: 4.8, label: 'HIGH' },
+  max: { mult: 1.15, minThresh: 0.0006, gain: 4.2, targetRms: 0.155, maxBoost: 6.2, label: 'MAX' },
+}
+
+let movieInputLevel = 0
+let movieLevelEmitAt = 0
+let movieMicEngine: 'web-phone' | 'sdk-phone' | 'glasses' = 'glasses'
+let movieWebMicStop: (() => Promise<void>) | null = null
+
 function loadSettings(): ClearVoiceSettings {
   try {
     const raw = localStorage.getItem(LS_KEY)
@@ -141,6 +172,17 @@ function loadSettings(): ClearVoiceSettings {
         voiceprintThreshold,
         clearView: parsed.clearView === true,
         saveOnExit: parsed.saveOnExit === true,
+        movieMicSource: parsed.movieMicSource === 'glasses' ? 'glasses' : 'phone',
+        movieSensitivity:
+          parsed.movieSensitivity === 'low' ||
+          parsed.movieSensitivity === 'normal' ||
+          parsed.movieSensitivity === 'max'
+            ? parsed.movieSensitivity
+            : 'high',
+        moviePosPct:
+          typeof parsed.moviePosPct === 'number' && Number.isFinite(parsed.moviePosPct)
+            ? Math.max(0, Math.min(100, Math.round(parsed.moviePosPct)))
+            : 0,
       }
     }
   } catch {}
@@ -152,6 +194,9 @@ function loadSettings(): ClearVoiceSettings {
     voiceprintThreshold: DEFAULT_VP_THRESHOLD,
     clearView: false,
     saveOnExit: false,
+    movieMicSource: 'phone',
+    movieSensitivity: 'high',
+    moviePosPct: 0,
   }
 }
 
@@ -348,6 +393,11 @@ export function getClearVoiceState(): ClearVoiceState {
     selfSkippedCount,
     statusFlash: Date.now() < statusFlashUntil ? statusFlash : '',
     micError,
+    movieMicSource: settings.movieMicSource,
+    movieSensitivity: settings.movieSensitivity,
+    moviePosPct: settings.moviePosPct,
+    movieInputLevel,
+    movieMicEngine,
   }
 }
 
@@ -695,7 +745,185 @@ const STRICT_HEY_OMEGA_CV_RE =
   /(?:hey|hi|ok|okay|yo)[\s,.:;-]*(?:om3ga|omega|oh?\s*mega|a\s*mega|amiga)\b/i
 
 function allowsCvVoiceCmd(text: string): boolean {
+  if (movieMode) return STRICT_HEY_OMEGA_CV_RE.test(text)
   return Boolean(getHubPrefs().quickOmegaCommands) || STRICT_HEY_OMEGA_CV_RE.test(text)
+}
+
+function downsampleMovieToInt16(input: Float32Array, inRate: number, outRate: number): Uint8Array {
+  if (inRate <= outRate) {
+    const out = new Int16Array(input.length)
+    for (let i = 0; i < input.length; i++) {
+      const v = Math.max(-1, Math.min(1, input[i]!))
+      out[i] = v < 0 ? Math.round(v * 32768) : Math.round(v * 32767)
+    }
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+  }
+  const ratio = inRate / outRate
+  const newLen = Math.max(1, Math.floor(input.length / ratio))
+  const out = new Int16Array(newLen)
+  for (let i = 0; i < newLen; i++) {
+    const start = Math.floor(i * ratio)
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio))
+    let acc = 0
+    let cnt = 0
+    for (let j = start; j < end; j++) {
+      acc += input[j]!
+      cnt++
+    }
+    const v = Math.max(-1, Math.min(1, cnt > 0 ? acc / cnt : 0))
+    out[i] = v < 0 ? Math.round(v * 32768) : Math.round(v * 32767)
+  }
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+}
+
+function boostMoviePcmChunk(pcm: Uint8Array, sens: MovieSensitivity): Uint8Array {
+  const sp = MOVIE_SENS_PARAMS[sens]
+  const n = Math.floor(pcm.byteLength / 2)
+  if (n <= 0) return pcm
+  const dv = new DataView(pcm.buffer, pcm.byteOffset, n * 2)
+  let sq = 0
+  for (let i = 0; i < n; i++) {
+    const norm = dv.getInt16(i * 2, true) / 32768
+    sq += norm * norm
+  }
+  const rms = Math.sqrt(sq / n)
+  const autoBoost = rms > 0.0004 ? Math.min(sp.maxBoost, sp.targetRms / rms) : sp.gain
+  const mult = Math.max(sp.gain, autoBoost)
+  if (mult <= 1.05) return pcm
+  const out = new Int16Array(n)
+  for (let i = 0; i < n; i++) {
+    const raw = (dv.getInt16(i * 2, true) / 32768) * mult
+    // Soft tanh saturation keeps loud theater effects/explosions clean without hard clipping
+    const shaped = Math.abs(raw) > 0.72 ? Math.tanh(raw) : raw
+    out[i] = shaped < 0 ? Math.round(shaped * 32768) : Math.round(shaped * 32767)
+  }
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+}
+
+async function stopMovieWebMic(): Promise<void> {
+  const stop = movieWebMicStop
+  movieWebMicStop = null
+  if (stop) {
+    try {
+      await stop()
+    } catch {}
+  }
+}
+
+async function startMoviePhoneWebMic(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return false
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    })
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    const ctx = new AudioCtx()
+    try {
+      await ctx.resume()
+    } catch {}
+    const src = ctx.createMediaStreamSource(stream)
+    const proc = ctx.createScriptProcessor(2048, 1, 1)
+    const silentGain = ctx.createGain()
+    silentGain.gain.value = 0
+
+    proc.onaudioprocess = (ev) => {
+      if (!active || !movieMode) return
+      const ch = ev.inputBuffer.getChannelData(0)
+      const pcm = downsampleMovieToInt16(ch, ctx.sampleRate, TARGET_SR)
+      onClearVoicePcmChunk(pcm)
+    }
+    src.connect(proc)
+    proc.connect(silentGain)
+    silentGain.connect(ctx.destination)
+
+    movieWebMicStop = async () => {
+      try { proc.disconnect() } catch {}
+      try { silentGain.disconnect() } catch {}
+      try { src.disconnect() } catch {}
+      stream.getTracks().forEach((t) => t.stop())
+      try { await ctx.close() } catch {}
+    }
+    return true
+  } catch (err) {
+    console.warn('[clearVoice] WebView far-field phone mic unavailable, falling back to SDK phone mic:', err)
+    return false
+  }
+}
+
+async function attachMovieModeMic(): Promise<void> {
+  await stopMovieWebMic()
+  micError = ''
+  if (settings.movieMicSource === 'phone') {
+    await setClearVoiceAudioTap(null)
+    const webOk = await startMoviePhoneWebMic()
+    if (webOk) {
+      movieMicEngine = 'web-phone'
+      return
+    }
+    const sdkOk = await setClearVoiceAudioTap(onClearVoicePcmChunk, 'phone')
+    if (sdkOk) {
+      movieMicEngine = 'sdk-phone'
+      return
+    }
+    micError = 'Phone mic unavailable — switching to G2 Glasses Mic'
+  }
+  movieMicEngine = 'glasses'
+  const ok = await setClearVoiceAudioTap(onClearVoicePcmChunk, 'glasses')
+  if (!ok) {
+    micError = 'Waiting for G2 glasses BLE audio...'
+  }
+}
+
+export async function setMovieMicSource(source: MovieMicSource): Promise<void> {
+  if (settings.movieMicSource === source) return
+  settings = { ...settings, movieMicSource: source }
+  saveSettings(settings)
+  if (active && movieMode) {
+    inSpeech = false
+    jobQueue.length = 0
+    ambientFloor = 0.0025
+    await attachMovieModeMic()
+    flashClearVoiceStatus(`Mic: ${source === 'phone' ? 'Phone Mic' : 'G2 Glasses'}`, 1600)
+  } else {
+    emit()
+  }
+}
+
+export function setMovieSensitivity(sens: MovieSensitivity): void {
+  if (settings.movieSensitivity === sens) return
+  settings = { ...settings, movieSensitivity: sens }
+  saveSettings(settings)
+  if (active && movieMode) {
+    ambientFloor = Math.min(ambientFloor, 0.004)
+    flashClearVoiceStatus(`Sensitivity: ${MOVIE_SENS_PARAMS[sens].label}`, 1500)
+  } else {
+    emit()
+  }
+}
+
+export function setMoviePosPct(pct: number): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)))
+  if (settings.moviePosPct === clamped) return
+  settings = { ...settings, moviePosPct: clamped }
+  saveSettings(settings)
+  if (active && movieMode) {
+    const lbl = clamped === 0 ? 'Top (0%)' : clamped === 100 ? 'Bottom (100%)' : `${clamped}%`
+    flashClearVoiceStatus(`Position: ${lbl}`, 1300)
+  } else {
+    emit()
+  }
+}
+
+export function nudgeMoviePosPct(delta: number): void {
+  setMoviePosPct(settings.moviePosPct + delta)
 }
 
 const HALLUCINATION_RE =
@@ -809,7 +1037,8 @@ async function processNextClearVoiceJob(): Promise<void> {
   emit()
 
   try {
-    const res = await transcribeClearVoiceAudio(job.pcm)
+    const sendPcm = movieMode ? boostMoviePcmChunk(job.pcm, settings.movieSensitivity) : job.pcm
+    const res = await transcribeClearVoiceAudio(sendPcm)
     const rawText = res.text
     if (getLastClearVoiceEngine() === 'pc' && res.voiceprintSamples > 0) {
       voiceprintSamples = res.voiceprintSamples
@@ -912,7 +1141,8 @@ async function processNextClearVoiceJob(): Promise<void> {
 
 function enqueueClearVoiceJob(job: ClearVoiceJob): void {
   if (!active || isGlassesMicActive()) return
-  if (jobQueue.length >= MAX_QUEUE_LEN) {
+  const qLimit = movieMode ? MOVIE_MAX_QUEUE_LEN : MAX_QUEUE_LEN
+  while (jobQueue.length >= qLimit) {
     jobQueue.shift()
   }
   jobQueue.push(job)
@@ -940,8 +1170,18 @@ function onClearVoicePcmChunk(u8: Uint8Array, meta?: AudioFrameMeta): void {
   }
   const rms = Math.sqrt(sumSq / sampleCount)
   const now = Date.now()
-  const gp = GATE_PARAMS[movieMode ? 'wide' : settings.gate]
-  const thresh = Math.min(0.055, Math.max(gp.minThresh, ambientFloor * gp.mult))
+  const sp = MOVIE_SENS_PARAMS[settings.movieSensitivity]
+  if (movieMode) {
+    movieInputLevel = Math.min(100, Math.round(rms * sp.gain * 320))
+    if (now - movieLevelEmitAt >= 180) {
+      movieLevelEmitAt = now
+      emit()
+    }
+  }
+  const gp = GATE_PARAMS[settings.gate]
+  const thresh = movieMode
+    ? Math.min(0.032, Math.max(sp.minThresh, ambientFloor * sp.mult))
+    : Math.min(0.055, Math.max(gp.minThresh, ambientFloor * gp.mult))
 
   const role = (meta?.speakerRole || '').toLowerCase()
   if (rms > thresh) {
@@ -962,16 +1202,19 @@ function onClearVoicePcmChunk(u8: Uint8Array, meta?: AudioFrameMeta): void {
     }
     lastVoiceMs = now
 
+    const softCut = movieMode ? MOVIE_SOFT_CUT_SAMPLES : SOFT_CUT_SAMPLES
+    const maxCut = movieMode ? MOVIE_MAX_CHUNK_SAMPLES : MAX_CHUNK_SAMPLES
+    const overlap = movieMode ? MOVIE_OVERLAP_SAMPLES : OVERLAP_SAMPLES
     const durSamples = totalWritten - speechStartSample
-    const hitSoftDip = durSamples >= SOFT_CUT_SAMPLES && rms < thresh * 1.25
-    if (durSamples >= MAX_CHUNK_SAMPLES || hitSoftDip) {
+    const hitSoftDip = durSamples >= softCut && rms < thresh * 1.32
+    if (durSamples >= maxCut || hitSoftDip) {
       const pcm = extractRingSlice(speechStartSample, totalWritten)
       const peak = uttPeakRms
       const avg = uttSumRms / Math.max(1, uttChunkCount)
       const sFrames = uttSelfFrames
       const oFrames = uttOtherFrames
       lastPeakRms = peak
-      speechStartSample = Math.max(0, totalWritten - OVERLAP_SAMPLES)
+      speechStartSample = Math.max(0, totalWritten - overlap)
       uttPeakRms = rms
       uttSumRms = rms
       uttChunkCount = 1
@@ -982,8 +1225,11 @@ function onClearVoicePcmChunk(u8: Uint8Array, meta?: AudioFrameMeta): void {
       }
     }
   } else {
-    ambientFloor = Math.max(0.0012, Math.min(0.024, ambientFloor * 0.94 + rms * 0.06))
-    if (inSpeech && now - lastVoiceMs >= SILENCE_CUT_MS) {
+    const floorCap = movieMode ? 0.014 : 0.024
+    const floorMin = movieMode ? 0.0005 : 0.0012
+    ambientFloor = Math.max(floorMin, Math.min(floorCap, ambientFloor * 0.94 + rms * 0.06))
+    const silCut = movieMode ? MOVIE_SILENCE_CUT_MS : SILENCE_CUT_MS
+    if (inSpeech && now - lastVoiceMs >= silCut) {
       inSpeech = false
       const pcm = extractRingSlice(speechStartSample, totalWritten)
       const peak = uttPeakRms
@@ -1007,6 +1253,10 @@ export async function startClearVoice(): Promise<void> {
   if (active && !movieMode) return
   if (active && movieMode) {
     movieMode = false
+    movieInputLevel = 0
+    await stopMovieWebMic()
+    movieMicEngine = 'glasses'
+    await setClearVoiceAudioTap(onClearVoicePcmChunk, 'glasses')
     if (preMovieBrightness !== null) {
       updateHubPrefs({ displayBrightness: preMovieBrightness })
       preMovieBrightness = null
@@ -1053,12 +1303,17 @@ export async function startMovieMode(): Promise<void> {
     preMovieBrightness = getHubPrefs().displayBrightness
   }
   movieMode = true
+  movieInputLevel = 0
   setDisplayOff(false)
-  updateHubPrefs({ displayBrightness: 1 })
+  updateHubPrefs({ displayBrightness: 3 })
   if (active) {
     frozen = false
     entries = []
-    flashClearVoiceStatus('Movie Mode · L1 CC', 1800)
+    inSpeech = false
+    jobQueue.length = 0
+    ambientFloor = 0.0025
+    await attachMovieModeMic()
+    flashClearVoiceStatus('Movie Mode · L3 CC', 1800)
     emit()
     return
   }
@@ -1069,16 +1324,14 @@ export async function startMovieMode(): Promise<void> {
   selectedAction = 0
   scrollOffset = 0
   inSpeech = false
+  ambientFloor = 0.0025
   lastConfirmedSelfMs = 0
   lastConfirmedOtherMs = 0
   jobQueue.length = 0
   micError = ''
-  statusFlash = 'Movie Mode · L1 CC'
+  statusFlash = 'Movie Mode · L3 CC'
   statusFlashUntil = Date.now() + 1800
-  const ok = await setClearVoiceAudioTap(onClearVoicePcmChunk)
-  if (!ok) {
-    micError = 'Waiting for G2 glasses BLE audio...'
-  }
+  await attachMovieModeMic()
   if (entries.length === 0) {
     startBlinkImmediate()
   } else {
@@ -1107,6 +1360,8 @@ export async function stopClearVoice(): Promise<void> {
   lastConfirmedOtherMs = 0
   jobQueue.length = 0
   stopBlinkLoop()
+  movieInputLevel = 0
+  await stopMovieWebMic()
   await setClearVoiceAudioTap(null)
   if (wasMovie && preMovieBrightness !== null) {
     const restore = preMovieBrightness

@@ -16,11 +16,21 @@ import { setDisplayOff, validateBrightnessForClearVoice, type DisplayBrightnessL
 import {
   findContactByVoiceQuery,
   sendSmsReply,
+  getLiveCallAlert,
+  performLiveCallAction,
   type ContactEntry,
 } from './smsClient'
 import { askGrok, setActiveGrokSessionId, refreshGrokSessions, selectAiSlotByVoiceAlias, getWiredAiSlots, getAiSlotDisplayName, AI_PROVIDER_DEFAULTS } from './grokClient'
 import { askO3, setO3Cursor } from './o3Client'
-import { startDriveNavigation, stopDriveNavigation } from './driveNavClient'
+import { askOmegaSearch, setSearchCursor } from './searchClient'
+import { startDriveNavigation, stopDriveNavigation, isNavActive } from './driveNavClient'
+import {
+  PRIVATE_AUDIO_NOTES_ENABLED,
+  startPrivateAudioNoteRecording,
+  stopPrivateAudioNoteRecording,
+  isPrivateAudioNoteRecording,
+  formatAudioDuration,
+} from './audioNotesClient'
 import { refreshCalendarAgenda } from './calendarClient'
 import { refreshCryptoPrices } from './cryptoClient'
 import { loadEmailAccounts } from './emailClient'
@@ -28,17 +38,20 @@ import { sendMediaAction } from './mediaClient'
 import {
   translateSpanish,
   getCopilotLang,
+  setCopilotLang,
   cycleCopilotLang,
   type CopilotLang,
 } from './hubExtrasClient'
 
 export type VoiceWakeTargetScreen =
   | { screen: 'home' }
+  | { screen: 'back' }
   | { screen: 'hub' }
   | { screen: 'exit-hub' }
   | { screen: 'voice-commands' }
   | { screen: 'grok' }
   | { screen: 'o3' }
+  | { screen: 'search' }
   | { screen: 'terminals' }
   | { screen: 'messages'; contact?: string; address?: string }
   | { screen: 'calls' }
@@ -60,7 +73,7 @@ export type VoiceWakeTargetScreen =
 export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Say "Hey Omega, ..." for every command (turn on Quick "Omega" Commands to say "Omega" or "Omega, ..." without "Hey")',
   '── NAVIGATION & SCREENS ──',
-  'Go home / Home screen (clock)',
+  'Go home / Go back (previous screen)',
   'Go to dashboard / Open hub',
   'Exit / Exit Omega Hub (return to Even Realities)',
   'Open widgets / Close widgets',
@@ -84,10 +97,14 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Open Language Co-Pilot',
   'Translate [to es/ru/zh] <phrase>',
   '── AI & TERMINALS ──',
-  'Open AI Chat / Ask Grok, Gemini, ChatGPT <question>',
+  'Open AI Chat / Start new chat / Follow up (2s silence auto-submit)',
+  'Ask Grok, Gemini, ChatGPT <question>',
+  'Accept / Do it again / Cancel (hands-free on confirm screens)',
+  'Answer call / Decline call (while ringing)',
   'Open / Ask Grok, Claude, Gemini, ChatGPT, DeepSeek, Perplexity, or AI Agent',
   'Open Terminals / Open Claude Code',
-  'Open O3 / Ask O3 <question>',
+  ...(import.meta.env.VITE_OM3GA_PUBLIC === 'true' ? [] : ['Open O3 / Ask O3 <question>']),
+  'Search <query> / What <question> / Look up <query> (Omega Search)',
   '── COMMS & APPS ──',
   'Text <contact> (2-step SMS)',
   'Open messages / Open calls',
@@ -95,7 +112,13 @@ export const VOICE_COMMANDS_LIST: readonly string[] = [
   'Open notes / Open crypto',
   '── DRIVE NAVIGATION ──',
   'Navigate to <place>',
-  'Open navigation / Stop navigation',
+  'Go to Navigator / Open navigation / Stop navigation',
+  ...(PRIVATE_AUDIO_NOTES_ENABLED
+    ? [
+        '── BACKGROUND VOICE DICTATION ──',
+        'Start dictation / Stop dictation (flashing ● REC)',
+      ]
+    : []),
   '── MEDIA CONTROLS ──',
   'Play / Pause',
   'Next track / Previous track',
@@ -143,17 +166,18 @@ interface SmsFlowState {
 }
 
 const TARGET_SR = 16000
-const RING_SECONDS = 12
+const RING_SECONDS = 18
 const RING_LEN = TARGET_SR * RING_SECONDS
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SR * 0.25)
 const OVERLAP_SAMPLES = Math.round(TARGET_SR * 0.45)
 const MIN_UTTERANCE_SAMPLES = Math.round(TARGET_SR * 0.28)
-const MAX_WAKE_SAMPLES = Math.round(TARGET_SR * 2.2)
-const MAX_DICTATE_SAMPLES = Math.round(TARGET_SR * 9.5)
-const SILENCE_WAKE_MS = 180
+const MAX_WAKE_SAMPLES = Math.round(TARGET_SR * 5)
+const MAX_DICTATE_SAMPLES = Math.round(TARGET_SR * 15)
+const SILENCE_WAKE_MS = 450
+const SILENCE_ARMED_MS = 700
 const SILENCE_CONFIRM_MS = 450
-const SILENCE_DICTATE_MS = 900
-const ARMED_WINDOW_MS = 60000
+const SILENCE_DICTATE_MS = 2000
+const ARMED_WINDOW_MS = 10000
 const CONFIRM_TIMEOUT_MS = 12000
 const DICTATE_TIMEOUT_MS = 30000
 const BLINK_ON_MS = 750
@@ -163,6 +187,31 @@ const OPTION_MOVE_DEBOUNCE_MS = 140
 let glassesBridge: ((cmd: VoiceWakeTargetScreen) => void) | null = null
 export function registerGlassesVoiceBridge(fn: (cmd: VoiceWakeTargetScreen) => void): void {
   glassesBridge = fn
+}
+
+let activeViewGetter: (() => string) | null = null
+export function registerActiveViewGetter(fn: () => string): void {
+  activeViewGetter = fn
+}
+
+export type AppVoiceAction =
+  | 'confirm-accept'
+  | 'confirm-retry'
+  | 'confirm-cancel'
+  | 'grok-new-chat'
+  | 'grok-reply'
+  | 'abort-recording'
+  | 'submit-recording'
+
+let appActionBridge: ((action: AppVoiceAction) => boolean) | null = null
+export function registerAppActionVoiceBridge(fn: (action: AppVoiceAction) => boolean): void {
+  appActionBridge = fn
+}
+
+export function stripTrailingOmegaStop(text: string): string {
+  return text
+    .replace(/[\s,.;:!?-]*(?:(?:hey|ok|okay)\s+)?(?:om3ga|omega)\s*,?\s*(?:stop|send|done|submit|finish|that'?s\s+it)[\s.!?]*$/i, '')
+    .trim()
 }
 
 const subs = new Set<() => void>()
@@ -226,7 +275,7 @@ function stopBlinkLoop(): void {
 }
 
 function shouldBlinkNow(): boolean {
-  if (pausedByAppMic || !getHubPrefs().voiceWakeEnabled) return false
+  if (pausedByAppMic || isGlassesMicActive() || !getHubPrefs().voiceWakeEnabled) return false
   if (processingWakeCmd) return false
   if (smsFlow?.stage === 'dictate-message') return true
   if (!smsFlow && (liveWakeActive || Date.now() < armedUntil)) return true
@@ -465,6 +514,7 @@ async function executeConfirmedSms(contact: ContactEntry, body: string): Promise
   emit()
   try {
     await sendSmsReply(contact.address, body, contact.name)
+    if (isNavActive()) glassesBridge?.({ screen: 'nav' })
     processingWakeCmd = false
     processingLabel = ''
     showResultOverlay(`[✓ Sent to ${contact.name.slice(0, 18)}]`, 2000)
@@ -517,6 +567,18 @@ export function setTtsEchoGate(active: boolean, tailMs = 450): void {
   emit()
 }
 
+export function resetVoiceWakeForConfirm(): void {
+  inSpeech = false
+  queuedFinalPcm = null
+  noiseFloor = 0.015
+  ttsEchoGateActive = false
+  ttsEchoGateUntil = 0
+  liveWakeActive = false
+  processingWakeCmd = false
+  processingLabel = ''
+  emit()
+}
+
 export function setVoiceWakePaused(paused: boolean): void {
   if (pausedByAppMic === paused) return
   pausedByAppMic = paused
@@ -545,15 +607,16 @@ function extractRingSlice(startAbs: number, endAbs: number): Uint8Array | null {
 const WAKE_WORD_RE =
   /(?:^|[\s,.:;"'“”‘’!?-])(?:hey|hi|ok|okay|yo|ay)[\s,.:;-]+(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega|a\s*mega|amiga|mega)\b[\s,.:;!?-]*(.*)$/i
 const QUICK_OMEGA_WAKE_RE =
-  /(?:^|[\s,.:;"'“”‘’!?-])(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega)\b[\s,.:;!?-]*(.*)$/i
+  /^[\s,.:;"'“”‘’!?-]*(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega)\b[\s,.:;!?-]*(.*)$/i
 const LOOSE_ARMED_STRIP_RE =
   /^[\s,.:;"'“”‘’-]*(?:(?:hey|hi|ok|okay|yo|ay)[\s,.:;]*)?(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega|a\s*mega|amiga)\b[\s,.:;-]*(.*)$/i
+const MID_REC_OMEGA_GLOBAL_RE =
+  /(?:^|[\s,.:;"'“”‘’!?-])(?:(?:hey|hi|ok|okay|yo|ay)[\s,.:;-]+)?(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega)\b[\s,.:;!?-]+/gi
+
+let commandStartedNewRecording = false
 
 function selectLanguage(target: CopilotLang): void {
-  for (let i = 0; i < 4; i++) {
-    if (getCopilotLang() === target) break
-    cycleCopilotLang()
-  }
+  setCopilotLang(target)
 }
 
 function resolveContactTarget(rawRest: string): { contact: ContactEntry | null; whoRaw: string } {
@@ -590,8 +653,8 @@ function isCancelUtterance(low: string): boolean {
 
 function isRetryUtterance(low: string): boolean {
   return (
-    /^(?:no|nope|nah|wrong|retry|redo|try\s+again|change\s+it|start\s+over)\b/i.test(low) ||
-    /\b(?:try\s+again|not\s+what\s+i\s+said|wrong\s+person|wrong\s+contact|not\s+him|not\s+her|re-?record|change\s+(?:the\s+)?message)\b/i.test(
+    /^(?:no|nope|nah|wrong|retry|redo|again|do\s+it\s+again|record\s+(?:it\s+)?again|re-?record|try\s+again|change\s+it|start\s+over)\b/i.test(low) ||
+    /\b(?:do\s+it\s+again|record\s+again|try\s+again|not\s+what\s+i\s+said|wrong\s+person|wrong\s+contact|not\s+him|not\s+her|re-?record|change\s+(?:the\s+)?message)\b/i.test(
       low
     )
   )
@@ -614,7 +677,7 @@ function isConfirmSendUtterance(low: string): boolean {
   if (/\b(?:no|nope|nah|not|don'?t|wrong|cancel|retry|stop|never|redo)\b/i.test(low)) return false
   const words = low.split(/\s+/).filter(Boolean)
   if (words.length === 0 || words.length > 4) return false
-  return /^(?:send|send\s+it|yes|yeah|yep|yup|confirm|confirmed|approve|approved|ok|okay|looks\s+good|that'?s\s+right|go\s+ahead)\b/i.test(
+  return /^(?:accept|accepted|submit|send|send\s+it|yes|yeah|yep|yup|confirm|confirmed|approve|approved|ok|okay|looks\s+good|that'?s\s+right|go\s+ahead)\b/i.test(
     low
   )
 }
@@ -656,7 +719,7 @@ async function handleSmsFlowUtterance(rawText: string): Promise<void> {
       return
     }
     stopBlinkLoop()
-    flow.draftMessage = clean
+    flow.draftMessage = stripTrailingOmegaStop(clean) || clean
     flow.stage = 'confirm-message'
     flow.selectedOption = 0
     flow.expiresAt = Date.now() + CONFIRM_TIMEOUT_MS
@@ -701,6 +764,119 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const prevAt = lastAt
   lastCommand = clean
   lastAt = Date.now()
+
+  // Hands-free confirmation on active confirming-transcript screen
+  if (appActionBridge) {
+    if (isConfirmSendUtterance(low) && appActionBridge('confirm-accept')) {
+      commandStartedNewRecording = true
+      showResultOverlay('[✓ Accepted]', 1200)
+      return true
+    }
+    if (isRetryUtterance(low) && appActionBridge('confirm-retry')) {
+      commandStartedNewRecording = true
+      return true
+    }
+    if (isCancelUtterance(low) && appActionBridge('confirm-cancel')) {
+      commandStartedNewRecording = true
+      showResultOverlay('[✕ Cancelled]', 1200)
+      return true
+    }
+  }
+
+  // Incoming call voice controls (keeps active screen like Navigation uninterrupted)
+  if (
+    /^(?:answer|accept|pick\s+up|take)(?:\s+(?:the|this))?(?:\s+(?:phone\s+)?call)?$/.test(low) &&
+    getLiveCallAlert()
+  ) {
+    const who = await performLiveCallAction('answer')
+    if (isNavActive()) glassesBridge?.({ screen: 'nav' })
+    if (who) setHudFlash(`[☎ Answering ${who.slice(0, 16)}]`, 2200)
+    return true
+  }
+  if (
+    /^(?:decline|reject|ignore|dismiss|hang\s+up|end)(?:\s+(?:the|this))?(?:\s+(?:phone\s+)?call)?$/.test(low) &&
+    getLiveCallAlert()
+  ) {
+    const who = await performLiveCallAction('decline')
+    if (isNavActive()) glassesBridge?.({ screen: 'nav' })
+    if (who) setHudFlash(`[✕ Declined ${who.slice(0, 16)}]`, 2000)
+    return true
+  }
+
+  // Background Private Audio Dictation (owner/beta only — excluded from official public builds)
+  if (
+    PRIVATE_AUDIO_NOTES_ENABLED &&
+    (
+    /^(?:start|begin|open|turn\s+on|record)\s+(?:live\s+)?(?:audio\s+)?(?:dictation|audio\s+note|voice\s+recording|recording)$/.test(
+      low
+    ) ||
+    /^(?:dictate|dictation)$/.test(low))
+  ) {
+    if (isPrivateAudioNoteRecording()) {
+      setHudFlash('[● Already recording]', 1800)
+    } else {
+      const src = getHubPrefs().audioNoteMicSource
+      void startPrivateAudioNoteRecording(src)
+        .then(() => setHudFlash(`[● REC (${src === 'phone' ? 'Phone' : 'G2'})]`, 2200))
+        .catch(() => setHudFlash('[✕ Dictation mic failed]', 2400))
+    }
+    return true
+  }
+  if (
+    PRIVATE_AUDIO_NOTES_ENABLED &&
+    /^(?:stop|end|finish|save|close|turn\s+off)\s+(?:live\s+)?(?:audio\s+)?(?:dictation|audio\s+note|voice\s+recording|recording)$/.test(
+      low
+    )
+  ) {
+    if (!isPrivateAudioNoteRecording()) {
+      setHudFlash('[Not recording]', 1600)
+    } else {
+      void stopPrivateAudioNoteRecording()
+        .then((saved) => {
+          if (saved) setHudFlash(`[■ Saved ${formatAudioDuration(saved.durationMs)}]`, 2400)
+          else setHudFlash('[■ Recording too short]', 2000)
+        })
+        .catch(() => setHudFlash('[✕ Save failed]', 2200))
+    }
+    return true
+  }
+
+  // Go back / Close current screen or Navigator (does not swallow "close omega hub" / "close the app")
+  if (
+    /^(?:go\s+back|back|previous\s+screen|return|go\s+back\s+to\s+(?:what\s+i\s+was\s+doing|previous|last\s+screen)|close|close\s+(?:this|screen|page|view|window|navigator|navigation|drive\s+nav(?:igation)?|map)|exit\s+(?:navigator|navigation|map))$/.test(
+      low
+    )
+  ) {
+    glassesBridge?.({ screen: 'back' })
+    return true
+  }
+
+  // Start new AI chat or follow-up:
+  // - Explicit AI name ("new Grok/Gemini/Claude chat") works anywhere
+  // - Bare "start new chat" / "follow up" is scoped strictly to active AI views
+  const curView = activeViewGetter?.() ?? ''
+  const inAiView = curView === 'grok' || curView === 'o3'
+  const newChatMatch = low.match(
+    /^(?:start\s+(?:a\s+)?)?new\s+(?:(grok|grock|groq|gemini|chat\s*gpt|gpt|claude|ai)\s+)?(?:chat|conversation|prompt|message|question|thread)$/
+  )
+  if (newChatMatch) {
+    if (!newChatMatch[1] && !inAiView) {
+      return false
+    }
+    if (newChatMatch[1]) selectAiSlotByVoiceAlias(newChatMatch[1])
+    setActiveGrokSessionId(null)
+    commandStartedNewRecording = true
+    glassesBridge?.({ screen: 'grok' })
+    appActionBridge?.('grok-new-chat')
+    return true
+  }
+  if (/^(?:follow\s+up|ask\s+follow\s+up|reply|reply\s+(?:to\s+)?(?:chat|grok|ai|message)|continue\s+(?:chat|conversation)|next\s+question)$/.test(low)) {
+    if (!inAiView) return false
+    commandStartedNewRecording = true
+    glassesBridge?.({ screen: 'grok' })
+    appActionBridge?.('grok-reply')
+    return true
+  }
 
   if (isCancelUtterance(low)) {
     disarmListeningWindow()
@@ -812,7 +988,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
   if (
-    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:(?:language\s+)?co-?\s*pilot\s+)?conversation(?:\s+mode)?$/.test(
+    /^(?:stop|close|exit|end|quit|disable|turn\s+off)\s+(?:the\s+)?(?:(?:language\s+)?co-?\s*pilot(?:\s+conversation(?:\s+mode)?)?|conversation(?:\s+mode)?|translator(?:\s+conversation(?:\s+mode)?)?)$/.test(
       low
     )
   ) {
@@ -893,6 +1069,23 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
+  // Omega Search ("Omega, search <query>" / "look up <query>" / "open search")
+  if (/^(?:open|show|go\s+to)\s+(?:omega\s+|web\s+)?search$/i.test(low)) {
+    setSearchCursor(0)
+    glassesBridge?.({ screen: 'search' })
+    return true
+  }
+  const omegaSearchMatch = clean.match(
+    /^(?:(?:omega|web|internet|online)\s+)?(?:search(?:\s+(?:the\s+web|online|google))?(?:\s+for)?|look\s+up|google(?!\s+(?:gemini|ai)\b))\s+(.+)$/i
+  )
+  const omegaSearchQuery = omegaSearchMatch?.[1]?.trim().replace(/^for\s+/i, '').trim() || ''
+  if (omegaSearchQuery && !/^(?:app|screen|tab|window)$/i.test(omegaSearchQuery)) {
+    setSearchCursor(0)
+    glassesBridge?.({ screen: 'search' })
+    void askOmegaSearch(omegaSearchQuery)
+    return true
+  }
+
   // AI Chat (Grok / Gemini / ChatGPT / Claude / Custom wired slots)
   const aiAskMatch = clean.match(
     /^(?:ask\s+)?(ai\s+chat|ai\s+assistant|ai\s+agent|assistant|agent|ai|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude(?!\s+code\b)|claud(?!\s+code\b)|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot)[\s,:-]+(.+)$/i
@@ -948,7 +1141,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     return true
   }
 
-  if (/^(?:stop|cancel|end)\s+navigation$/.test(low)) {
+  if (/^(?:stop|cancel|end|abort|clear)\s+(?:the\s+|my\s+)?(?:navigation|navigator|route|directions|drive\s+nav(?:igation)?)$/.test(low)) {
     stopDriveNavigation()
     glassesBridge?.({ screen: 'nav' })
     return true
@@ -956,7 +1149,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   const navMatch = clean.match(/^(?:navigate\s+to|directions\s+to|drive\s+to|take\s+me\s+to)\s+(.+)$/i)
   if (
     navMatch?.[1] &&
-    !/^(?:the\s+)?(?:ai|ai\s+assistant|ai\s+agent|agent|assistant|chatbot|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude|claud|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot|o3|terminals?|claude\s+code|shell|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|voice\s+notes?|navigation|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
+    !/^(?:the\s+)?(?:ai|ai\s+assistant|ai\s+agent|agent|assistant|chatbot|grok|grock|groq|brock|grog|x\s*ai|gemini|google\s+gemini|google\s+ai|chat\s*gpt|gpt|open\s*ai|claude|claud|clawd|anthropic|perplexity|deep\s*seek|meta\s+ai|llama|mistral|qwen|kimi|ollama|local\s+ai|microsoft\s+copilot|o3|terminals?|claude\s+code|shell|messages|text\s+messages|calls|call\s+alerts|email|calendar|crypto|notes|voice\s+notes?|navigation|navigator|nav|drive\s+nav(?:igation)?|map|gps|translator|language\s+co-?pilot|spanish|russian|mandarin|hub)$/i.test(
       navMatch[1].trim()
     )
   ) {
@@ -964,7 +1157,12 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     void startDriveNavigation(navMatch[1].trim())
     return true
   }
-  if (/^(?:open|show|go\s+to|take\s+me\s+to)\s+(?:the\s+)?navigation$/.test(low)) {
+  if (
+    /^(?:open(?:\s+up)?|show|go\s+to|go\s+back\s+to|take\s+me\s+to|back\s+to|return\s+to|switch\s+to)\s+(?:the\s+|my\s+)?(?:navigation|navigator|nav|drive\s+nav(?:igation)?|map|gps)$/.test(
+      low
+    ) ||
+    /^(?:navigator|navigation|drive\s+nav(?:igation)?)$/.test(low)
+  ) {
     glassesBridge?.({ screen: 'nav' })
     return true
   }
@@ -1039,7 +1237,7 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
   // Registry-driven universal app launcher (covers Terminals, AI Assistant, O3, and every Hub module)
   const strippedTarget = low
     .replace(
-      /^(?:(?:open|launch|start|run|show|check|go\s+to|switch\s+to|take\s+me\s+to|pull\s+up)\s+)?(?:the\s+|my\s+)?/,
+      /^(?:(?:open\s+up|open|launch|start|run|show|check|go\s+to|go\s+back\s+to|switch\s+to|take\s+me\s+to|pull\s+up)\s+)?(?:the\s+|my\s+)?/,
       ''
     )
     .replace(/\s+(?:app|screen|tab|window)$/, '')
@@ -1138,20 +1336,100 @@ async function routeOm3gaCommand(rawCmd: string): Promise<boolean> {
     }
   }
 
+
+  // Natural "what" questions -> Omega Search (runs last so built-in commands win first)
+  const whatRemainder = clean
+    .replace(/^what(?:['’]s|['’]re|\s+(?:is|are|was|were|will|would|does|do|did|can|could))?\b/i, '')
+    .replace(/^(?:\s+(?:the|a|an|this|that|it|my|your|our))+\b/i, '')
+    .replace(/[?.!,;:'"“”‘’]+/g, '')
+    .trim()
+  if (/^what(?:['’]s|['’]re|\b)/i.test(clean) && whatRemainder.length >= 3) {
+    setSearchCursor(0)
+    glassesBridge?.({ screen: 'search' })
+    void askOmegaSearch(clean)
+    return true
+  }
+
   lastCommand = prevCommand
   lastAt = prevAt
   return false
 }
 
+export async function tryInterceptForegroundOmegaCommand(rawText: string): Promise<boolean> {
+  const trimmed = rawText.trim()
+  const candidates: Array<{ prefix: string; cmdRaw: string }> = []
+  MID_REC_OMEGA_GLOBAL_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = MID_REC_OMEGA_GLOBAL_RE.exec(trimmed)) !== null) {
+    const prefix = trimmed.slice(0, match.index).trim()
+    const cmdRaw = trimmed.slice(match.index + match[0].length).trim()
+    if (cmdRaw.length >= 2) {
+      candidates.push({ prefix, cmdRaw })
+    }
+  }
+  if (candidates.length === 0) return false
+
+  // Evaluate right-to-left first so "tell me about omega 3, wait Omega open crypto"
+  // catches the trailing command, while falling back left-to-right so
+  // "Omega, search omega 3 benefits" still routes the full search query.
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const { prefix, cmdRaw } = candidates[i]!
+    const cmdLow = cmdRaw.toLowerCase().replace(/[.!?,;:'"“”‘’]+$/g, '').trim()
+
+    // Trailing submit cue after real prompt speech (e.g. "What is 2+2, Omega send/stop")
+    if (
+      prefix.length >= 6 &&
+      /^(?:stop|send|done|submit|finish|that'?s\s+it)$/.test(cmdLow)
+    ) {
+      return false
+    }
+
+    // Standalone submit cue while recording
+    if (/^(?:send|submit|done|finish|that'?s\s+it)$/.test(cmdLow)) {
+      appActionBridge?.('submit-recording')
+      return true
+    }
+
+    // Explicit cancel / discard recording ONLY — never cancels active Drive Nav
+    if (
+      /^(?:cancel|never\s*mind|abort|forget\s+it|discard|delete\s+it|don'?t\s+send|stop|stop\s+recording|cancel\s+recording)$/.test(
+        cmdLow
+      )
+    ) {
+      appActionBridge?.('abort-recording')
+      setHudFlash('[✕ Canceled]', 1600)
+      return true
+    }
+
+    commandStartedNewRecording = false
+    const handled = await routeOm3gaCommand(cmdRaw)
+    if (!handled) continue
+    if (!commandStartedNewRecording) {
+      appActionBridge?.('abort-recording')
+    }
+    disarmListeningWindow()
+    liveWakeActive = false
+    processingWakeCmd = false
+    processingLabel = ''
+    queuedFinalPcm = null
+    inSpeech = false
+    emit()
+    return true
+  }
+
+  return false
+}
+
 async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
-  if (pausedByAppMic || isTtsEchoGateActive() || isGlassesMicActive()) return
+  if (pausedByAppMic || isTtsEchoGateActive()) return
+  const fgRecording = isGlassesMicActive()
   if (transcribing) {
     queuedFinalPcm = pcm
     return
   }
   transcribing = true
-  const inSmsFlow = smsFlow !== null
-  const wasArmedAtStart = !inSmsFlow && Date.now() < armedUntil
+  const inSmsFlow = !fgRecording && smsFlow !== null
+  const wasArmedAtStart = !fgRecording && !inSmsFlow && Date.now() < armedUntil
   if (wasArmedAtStart) {
     processingWakeCmd = true
     processingLabel = '[Working...]'
@@ -1164,6 +1442,11 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
     if (/^(\[.*\]|\(.*\)|thank you\.?|thanks for watching\.?|you\.?)$/i.test(rawText)) return
     lastHeard = rawText
     emit()
+
+    if (fgRecording || isGlassesMicActive()) {
+      await tryInterceptForegroundOmegaCommand(rawText)
+      return
+    }
 
     if (smsFlow) {
       await handleSmsFlowUtterance(rawText)
@@ -1181,14 +1464,20 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
         liveWakeActive = false
         processingWakeCmd = false
         processingLabel = ''
+        commandStartedNewRecording = false
         const handled = await routeOm3gaCommand(remainder)
         if (handled) {
+          if (!commandStartedNewRecording) appActionBridge?.('abort-recording')
           queuedFinalPcm = null
           inSpeech = false
           emit()
         } else {
-          // Heard wake word but unclear command: stay armed for immediate follow-up
-          armListeningWindow(ARMED_WINDOW_MS)
+          // Heard wake word + unrecognized remainder: disarm cleanly instead of locking open
+          disarmListeningWindow()
+          liveWakeActive = false
+          queuedFinalPcm = null
+          inSpeech = false
+          emit()
         }
       } else {
         queuedFinalPcm = null
@@ -1204,8 +1493,10 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
       const stripped = rawText.match(LOOSE_ARMED_STRIP_RE)?.[1]?.trim()
       const cmd = stripped || rawText
       if (cmd.length >= 2) {
+        commandStartedNewRecording = false
         const handled = await routeOm3gaCommand(cmd)
         if (handled) {
+          if (!commandStartedNewRecording) appActionBridge?.('abort-recording')
           disarmListeningWindow()
           liveWakeActive = false
           processingWakeCmd = false
@@ -1214,10 +1505,14 @@ async function processUtterancePcm(pcm: Uint8Array): Promise<void> {
           inSpeech = false
           emit()
         } else {
-          // Stay blinking until a real command or cancel arrives
+          // Unrecognized speech during armed window: disarm cleanly so conversation never loops
+          disarmListeningWindow()
+          liveWakeActive = false
           processingWakeCmd = false
           processingLabel = ''
-          armListeningWindow(ARMED_WINDOW_MS)
+          queuedFinalPcm = null
+          inSpeech = false
+          emit()
         }
       }
     }
@@ -1243,7 +1538,7 @@ function onG2PcmChunk(u8: Uint8Array): void {
     inSpeech = false
     return
   }
-  if (!getHubPrefs().voiceWakeEnabled || pausedByAppMic || isGlassesMicActive()) {
+  if (!getHubPrefs().voiceWakeEnabled || pausedByAppMic) {
     inSpeech = false
     return
   }
@@ -1270,12 +1565,15 @@ function onG2PcmChunk(u8: Uint8Array): void {
   const isDictating = smsFlow?.stage === 'dictate-message'
   const isConfirming =
     smsFlow?.stage === 'confirm-contact' || smsFlow?.stage === 'confirm-message'
+  const isArmed = now < armedUntil
   const maxSamples = isDictating ? MAX_DICTATE_SAMPLES : MAX_WAKE_SAMPLES
   const silenceHoldMs = isDictating
     ? SILENCE_DICTATE_MS
     : isConfirming
       ? SILENCE_CONFIRM_MS
-      : SILENCE_WAKE_MS
+      : isArmed
+        ? SILENCE_ARMED_MS
+        : SILENCE_WAKE_MS
 
   if (rms > thresh) {
     noiseFloor = noiseFloor * 0.985 + rms * 0.015
@@ -1285,7 +1583,7 @@ function onG2PcmChunk(u8: Uint8Array): void {
     }
     lastVoiceMs = now
     if (now < armedUntil) {
-      armedUntil = Math.max(armedUntil, now + 10000)
+      armedUntil = Math.max(armedUntil, now + 4500)
     }
     if (smsFlow) {
       smsFlow.expiresAt = Math.max(smsFlow.expiresAt, now + 4500)

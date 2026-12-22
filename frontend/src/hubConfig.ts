@@ -156,7 +156,10 @@ export const ALL_HUB_MODULES: HubModuleMeta[] = [
     desc: 'Hands-free bidirectional voice translator (Spanish, Russian & Mandarin)',
     requirementBadge: 'CLOUD SERVER OR PHONE AI',
     requirementDetail: 'Uses your connected OM3GA server with automatic offline Phone AI fallback.',
-    voiceAliases: ['translator', 'language', 'language copilot', 'language co-pilot', 'copilot', 'co-pilot', 'spanish', 'russian', 'mandarin', 'chinese'],
+    voiceAliases: [
+      'translator', 'language', 'language copilot', 'language co-pilot', 'copilot', 'co-pilot',
+      'spanish', 'russian', 'mandarin', 'chinese',
+    ],
   },
   {
     id: 'status',
@@ -266,6 +269,7 @@ export interface HubPreferences {
   tempUnit: TempUnit
   batteryMode: BatteryDisplayMode
   inputProfile: InputProfile
+  ringTapsEnabled: boolean
   invertScroll: boolean
   singleTapAction: SingleTapShortcut
   contactsOnlyAlerts: boolean
@@ -283,6 +287,9 @@ export interface HubPreferences {
   copilotShowOnPhone: boolean
   copilotSpeakAloud: boolean
   copilotShowEnglishSub: boolean
+  navGlassesVisual: boolean
+  navPhoneViewMode: 'visual' | 'text'
+  audioNoteMicSource: 'glasses' | 'phone'
 }
 
 const LS_PREFS_KEY = 'om3ga_hub_prefs_v6'
@@ -310,6 +317,7 @@ const DEFAULT_PREFS: HubPreferences = {
   tempUnit: 'F',
   batteryMode: 'always',
   inputProfile: 'ring',
+  ringTapsEnabled: true,
   invertScroll: false,
   singleTapAction: 'off',
   contactsOnlyAlerts: true,
@@ -327,6 +335,9 @@ const DEFAULT_PREFS: HubPreferences = {
   copilotShowOnPhone: true,
   copilotSpeakAloud: false,
   copilotShowEnglishSub: true,
+  navGlassesVisual: false,
+  navPhoneViewMode: 'visual',
+  audioNoteMicSource: 'glasses',
 }
 
 function normalizeOrder(raw: unknown): HubModuleId[] {
@@ -389,6 +400,7 @@ function loadPrefs(): HubPreferences {
         parsed.inputProfile === 'balanced' || parsed.inputProfile === 'temple'
           ? parsed.inputProfile
           : 'ring',
+      ringTapsEnabled: parsed.ringTapsEnabled !== false,
       invertScroll: Boolean(parsed.invertScroll),
       singleTapAction: VALID_SHORTCUTS.includes(
         parsed.singleTapAction as SingleTapShortcut
@@ -426,6 +438,9 @@ function loadPrefs(): HubPreferences {
       copilotShowOnPhone: parsed.copilotShowOnPhone !== false,
       copilotSpeakAloud: Boolean(parsed.copilotSpeakAloud),
       copilotShowEnglishSub: parsed.copilotShowEnglishSub !== false,
+      navGlassesVisual: Boolean(parsed.navGlassesVisual),
+      navPhoneViewMode: parsed.navPhoneViewMode === 'text' ? 'text' : 'visual',
+      audioNoteMicSource: parsed.audioNoteMicSource === 'phone' ? 'phone' : 'glasses',
     }
   } catch {
     return { ...DEFAULT_PREFS }

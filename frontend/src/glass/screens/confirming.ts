@@ -2,6 +2,8 @@ import type { GlassScreen } from 'even-toolkit/glass-screen-router'
 import type { AppSnapshot, AppActions } from '../shared'
 import { line } from '../theme'
 import { markVoiceCanceled } from '../../om3gaConfig'
+import { getHubPrefs } from '../../hubConfig'
+import { getVoiceWakeHudBanner, getVoiceWakeOverlayState } from '../../voiceWakeClient'
 import { getActiveSmsDisplayName } from '../../smsClient'
 import {
   getCustomVoiceIntent,
@@ -121,14 +123,20 @@ export const confirmingScreen: GlassScreen<AppSnapshot, AppActions> = {
       const lbl = OPTS[i]!
       lines.push(line(i === sel ? `[${lbl}]` : ` ${lbl}`))
     }
-    lines.push(
-      line(
-        atActions
-          ? 'swipe: choose · 2tap: select'
-          : 'swipe ↓: read more · 2tap: next',
-        'meta'
-      )
-    )
+    const vwOn = getHubPrefs().voiceWakeEnabled
+    const wakeOverlay = getVoiceWakeOverlayState()
+    const wakeBanner = getVoiceWakeHudBanner()
+    const footerTxt =
+      wakeBanner
+        ? wakeBanner
+        : wakeOverlay === 'listening'
+          ? '[● Listening: accept / retry / cancel]'
+          : wakeOverlay === 'processing'
+            ? '[Working...]'
+            : atActions
+              ? (vwOn ? '"Omega, accept / record again / cancel"' : 'swipe: choose · 2tap: select')
+              : 'swipe ↓: read more · 2tap: next'
+    lines.push(line(footerTxt, 'meta'))
     return { lines }
   },
 

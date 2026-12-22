@@ -22,7 +22,7 @@ export type CopilotLang = 'es' | 'ru' | 'zh'
 
 export interface CopilotLangMeta {
   id: CopilotLang
-  short: 'ES' | 'RU' | 'ZH'
+  short: 'ES' | 'RU' | 'ZH' | 'LKT'
   name: string
   upper: string
 }
@@ -160,6 +160,7 @@ export type CustomVoiceIntent =
   | { kind: 'spanish-them' }
   | { kind: 'spanish-say' }
   | { kind: 'o3-ask' }
+  | { kind: 'search-ask' }
   | { kind: 'nav-dest' }
   | { kind: 'cal-add' }
   | { kind: 'grok-ask'; sessionId: string | null }
@@ -298,6 +299,7 @@ export function getCustomVoiceLabel(): string | null {
   if (customVoiceIntent.kind === 'spanish-them') return `${getCopilotLangMeta().upper} (THEM)`
   if (customVoiceIntent.kind === 'spanish-say') return `SAY IN ${getCopilotLangMeta().upper}`
   if (customVoiceIntent.kind === 'o3-ask') return 'O3'
+  if (customVoiceIntent.kind === 'search-ask') return 'OMEGA SEARCH'
   if (customVoiceIntent.kind === 'nav-dest') return 'DESTINATION'
   if (customVoiceIntent.kind === 'cal-add') return 'NEW EVENT'
   return null
@@ -320,11 +322,18 @@ export function clearLatestSpanish(): void {
   notify()
 }
 
-function recordCopilotResult(res: SpanishResult): void {
+function recordCopilotResult(res: SpanishResult, autoSpeakOverride?: boolean): void {
   latestSpanish = res
   copilotHistory = [res, ...copilotHistory].slice(0, 8)
-  if (res.mode === 'say' && res.spanishPhrase && getHubPrefs().copilotSpeakAloud) {
-    void speakCopilotText(res.spanishPhrase, res.lang ?? activeCopilotLang)
+  const shouldSpeak =
+    autoSpeakOverride !== undefined ? autoSpeakOverride : Boolean(getHubPrefs().copilotSpeakAloud)
+  if (!shouldSpeak) return
+  if (res.mode === 'say' && res.spanishPhrase) {
+    const speakLang = res.lang ?? activeCopilotLang
+    const speakStr = res.spanishPhrase
+    void speakCopilotText(speakStr, speakLang)
+  } else if (res.mode === 'them' && res.english && autoSpeakOverride === true) {
+    void speakCopilotText(res.english, 'en')
   }
 }
 
@@ -562,10 +571,12 @@ export async function removeNoteItem(id: string): Promise<boolean> {
 
 export async function translateSpanish(
   mode: 'them' | 'say',
-  text: string
+  text: string,
+  opts?: { lang?: CopilotLang; autoSpeak?: boolean },
 ): Promise<SpanishResult | null> {
   const clean = text.trim()
   if (!clean) return null
+  const targetLang = opts?.lang ?? activeCopilotLang
   const route = getConnMode()
   const { baseUrl } = getBackendConfig()
 
@@ -579,12 +590,12 @@ export async function translateSpanish(
       const res = await fetchWithTimeout(`${baseUrl}/api/spanish/translate`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ mode, text: clean, lang: activeCopilotLang }),
+        body: JSON.stringify({ mode, text: clean, lang: targetLang }),
       }, 4500)
       if (res.ok) {
         const data = await res.json()
         if (data?.result) {
-          recordCopilotResult(data.result as SpanishResult)
+          recordCopilotResult(data.result as SpanishResult, opts?.autoSpeak)
           spanishBusy = false
           notify()
           return latestSpanish
@@ -611,8 +622,8 @@ export async function translateSpanish(
   spanishOnPhone = true
   notify()
   try {
-    const offRes = await translateSpanishOffline(mode, clean, activeCopilotLang)
-    if (offRes) recordCopilotResult(offRes)
+    const offRes = await translateSpanishOffline(mode, clean, targetLang)
+    if (offRes) recordCopilotResult(offRes, opts?.autoSpeak)
     spanishBusy = false
     notify()
     return latestSpanish

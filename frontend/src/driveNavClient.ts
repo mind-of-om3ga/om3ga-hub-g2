@@ -59,6 +59,9 @@ export interface ActiveNavRoute {
   startedAt: number
   simulating: boolean
   arrived: boolean
+  currentLat?: number
+  currentLon?: number
+  headingDeg?: number
 }
 
 interface NavConfig {
@@ -764,6 +767,25 @@ function applyPositionUpdate(lat: number, lon: number, speedMps: number | null, 
     tailSec += steps[s]!.durationSec
   }
 
+  const prevLat = activeRoute.currentLat ?? activeRoute.originLat
+  const prevLon = activeRoute.currentLon ?? activeRoute.originLon
+  let headingDeg = activeRoute.headingDeg ?? 0
+  const movedM = haversineMeters(prevLat, prevLon, lat, lon)
+  const toRad = Math.PI / 180
+  const calcBearing = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
+    const p1 = aLat * toRad
+    const p2 = bLat * toRad
+    const dL = (bLon - aLon) * toRad
+    const y = Math.sin(dL) * Math.cos(p2)
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dL)
+    return (Math.atan2(y, x) * (180 / Math.PI) + 360) % 360
+  }
+  if (movedM >= 2.5) {
+    headingDeg = calcBearing(prevLat, prevLon, lat, lon)
+  } else if (targetStep) {
+    headingDeg = calcBearing(lat, lon, targetStep.lat, targetStep.lon)
+  }
+
   activeRoute = {
     ...activeRoute,
     currentStepIndex: idx,
@@ -772,6 +794,9 @@ function applyPositionUpdate(lat: number, lon: number, speedMps: number | null, 
     remainingSec: arrivedNow ? 0 : tailSec,
     speedMps: arrivedNow ? 0 : speedMps,
     arrived: arrivedNow,
+    currentLat: lat,
+    currentLon: lon,
+    headingDeg,
   }
 
   if (arrivedNow && activeRoute.simulating) {
@@ -1206,6 +1231,7 @@ export async function startDriveNavigation(destinationQuery: string): Promise<{ 
 }
 
 export function stopDriveNavigation(): void {
+  try { console.warn('[driveNav] stopDriveNavigation called', new Error().stack) } catch {}
   stopNavSimulationInternal()
   stopGpsWatch()
   stopNavSpeech()

@@ -98,6 +98,7 @@ export interface O3TurnPayload {
   ok: boolean
   specVersion: string
   mode: O3BridgeMode
+  source?: string
   prompt: string
   reply: string
   pages: string[][]

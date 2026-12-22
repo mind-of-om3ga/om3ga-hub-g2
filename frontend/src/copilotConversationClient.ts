@@ -7,7 +7,11 @@ import {
   setCopilotLang,
   type CopilotLang,
 } from './hubExtrasClient'
-import { isTtsEchoGateActive } from './voiceWakeClient'
+import {
+  isTtsEchoGateActive,
+  getVoiceWakeOverlayState,
+  tryInterceptForegroundOmegaCommand,
+} from './voiceWakeClient'
 import { speakCopilotText, stopCopilotSpeech } from './copilotTts'
 import {
   shouldUsePhoneAi,
@@ -40,18 +44,19 @@ export interface CopilotConversationState {
 
 // Fallback chunked-mode constants (used only if Soniox WS is unavailable or phone-only mode is active)
 const SAMPLE_RATE = 16000
-const RING_SECONDS = 12
+const RING_SECONDS = 18
 const RING_LEN = SAMPLE_RATE * RING_SECONDS
-const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.20)
-const OVERLAP_SAMPLES = Math.round(SAMPLE_RATE * 0.25)
-const MIN_UTTERANCE_SAMPLES = Math.round(SAMPLE_RATE * 0.30)
-const SOFT_SPLIT_SAMPLES = Math.round(SAMPLE_RATE * 2.2)
-const MAX_UTTERANCE_SAMPLES = Math.round(SAMPLE_RATE * 3.8)
-const SILENCE_HOLD_MS = 420
-const SOFT_SILENCE_HOLD_MS = 180
+const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.25)
+const OVERLAP_SAMPLES = Math.round(SAMPLE_RATE * 0.20)
+const MIN_UTTERANCE_SAMPLES = Math.round(SAMPLE_RATE * 0.35)
+const SOFT_SPLIT_SAMPLES = Math.round(SAMPLE_RATE * 5.5)
+const MAX_UTTERANCE_SAMPLES = Math.round(SAMPLE_RATE * 8.5)
+const SILENCE_HOLD_MS = 900
+const SOFT_SILENCE_HOLD_MS = 450
 
 const STOP_CONV_RE =
-  /^(?:hey\s+)?(?:om3ga|omega)[,\s]+(?:stop|exit|end|quit|close)(?:\s+(?:the\s+)?(?:language\s+)?(?:co-?\s*pilot\s+)?conversation(?:\s+mode)?)?$|^stop\s+(?:the\s+)?(?:language\s+)?(?:co-?\s*pilot\s+)?conversation(?:\s+mode)?$/i
+  /^(?:hey\s+)?(?:om3ga|omega)[,\s]+(?:stop|exit|end|quit|close)(?:\s+(?:the\s+)?(?:language\s+)?(?:co-?\s*pilot(?:\s+conversation(?:\s+mode)?)?|conversation(?:\s+mode)?|translator))?$|^stop\s+(?:the\s+)?(?:language\s+)?(?:co-?\s*pilot(?:\s+conversation(?:\s+mode)?)?|conversation(?:\s+mode)?)$/i
+const BARE_WAKE_RE = /^(?:hey|hi|hello|ok|okay|yo|ay)?\s*(?:om3ga|omega|o['’]?\s*mega|oh?\s*mega|a\s*mega|amiga|mega)[.!?,\s]*$/i
 
 // Live Soniox WebSocket state
 let sonioxWs: WebSocket | null = null
@@ -173,6 +178,13 @@ function upsertStreamingTurn(msg: {
       void stopCopilotConversation()
       return
     }
+    if (BARE_WAKE_RE.test(check)) {
+      return
+    }
+    if (/\b(?:om3ga|omega)\b/i.test(check)) {
+      void tryInterceptForegroundOmegaCommand(msg.english)
+      return
+    }
   }
 
   let localId = streamEntryIds.get(msg.id)
@@ -236,7 +248,7 @@ function openSonioxSocket(lang: CopilotLang, epoch: number): void {
 
   const { backendUrl, token } = store.getState()
   const baseUrl = (backendUrl || '').replace(/\/+$/, '')
-  if (shouldUsePhoneAi() || !baseUrl || sonioxFailedForSession) return
+  if (getConnMode() === 'phone' || !baseUrl || sonioxFailedForSession) return
 
   const url = buildSonioxWsUrl(baseUrl, lang, token || '')
   let ws: WebSocket
@@ -289,7 +301,7 @@ function openSonioxSocket(lang: CopilotLang, epoch: number): void {
     }
     if (epoch !== sessionEpoch || !state.active) return
     // 4401 = SONIOX_API_KEY not configured on backend -> seamlessly use Gemini fallback
-    if (ev.code === 4401) {
+    if (ev.code === 4401 || ev.code === 4402) {
       sonioxFailedForSession = true
       return
     }
@@ -311,11 +323,21 @@ function openSonioxSocket(lang: CopilotLang, epoch: number): void {
 }
 
 export function setCopilotConversationLang(lang: CopilotLang): void {
+  const changed = state.lang !== lang
   setCopilotLang(lang)
-  state = { ...state, lang }
-  emitNow()
-  if (state.active && !sonioxFailedForSession) {
+  if (changed) {
     streamEntryIds.clear()
+    resetFallbackBuffers()
+  }
+  state = {
+    ...state,
+    lang,
+    ...(changed ? { latestOutgoing: null, lastError: '', busy: false } : {}),
+  }
+  emitNow()
+  if (state.active) {
+    if (changed) sessionEpoch++
+    sonioxFailedForSession = false
     openSonioxSocket(lang, sessionEpoch)
   }
 }
@@ -342,7 +364,8 @@ function appendFallbackTurn(entry: Omit<ConversationEntry, 'id' | 'ts'>): void {
   }
   emitNow()
   if (full.speaker === 'me' && full.target && getHubPrefs().copilotSpeakAloud) {
-    void speakCopilotText(full.target, full.lang)
+    const speakStr = full.target
+    void speakCopilotText(speakStr, full.lang)
   }
 }
 
@@ -359,12 +382,14 @@ async function drainFallbackQueue(epoch: number): Promise<void> {
     const lang = state.lang
     const { backendUrl, token } = store.getState()
     const baseUrl = (backendUrl || '').replace(/\/+$/, '')
-    const usePhoneOnly = shouldUsePhoneAi() || !baseUrl
+    // For non-Spanish languages (RU/ZH/LKT) Phone AI isn't available anyway, so always try Bizon unless explicitly in Phone-Only mode
+    const usePhoneOnly = !baseUrl || getConnMode() === 'phone' || (lang === 'es' && shouldUsePhoneAi())
 
     let serverResponded = false
+    let timedOut = false
     if (!usePhoneOnly) {
       const ctl = new AbortController()
-      const timer = setTimeout(() => ctl.abort(), 12_000)
+      const timer = setTimeout(() => ctl.abort(), 25_000)
       try {
         const headers: Record<string, string> = { 'Content-Type': 'audio/pcm' }
         if (token) headers['Authorization'] = `Bearer ${token}`
@@ -390,9 +415,18 @@ async function drainFallbackQueue(epoch: number): Promise<void> {
             const heard = (data.heard || '').trim()
             const pronunciation = (data.pronunciation || '').trim()
             if (data.speaker === 'me') {
-              if (STOP_CONV_RE.test((english || heard).replace(/[.!?,]+$/g, '').trim())) {
+              const rawMe = (english || heard).trim()
+              const cleanMe = rawMe.replace(/[.!?,]+$/g, '').trim()
+              if (STOP_CONV_RE.test(cleanMe)) {
                 void stopCopilotConversation()
                 return
+              }
+              if (BARE_WAKE_RE.test(cleanMe)) {
+                return
+              }
+              if (/\b(?:om3ga|omega)\b/i.test(rawMe)) {
+                const handled = await tryInterceptForegroundOmegaCommand(rawMe)
+                if (handled) return
               }
               if (english && target) {
                 appendFallbackTurn({ speaker: 'me', english, target, pronunciation, lang })
@@ -402,10 +436,19 @@ async function drainFallbackQueue(epoch: number): Promise<void> {
             }
           }
         }
-      } catch {
-        if (getConnMode() === 'pc') {
-          state = { ...state, lastError: 'Server unreachable for Conversation Mode.' }
-          emitNow()
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError'
+        if (isAbort) {
+          timedOut = true
+          if (epoch === sessionEpoch && state.active) {
+            state = { ...state, lastError: 'Translation timed out — listening for next sentence.' }
+            emitNow()
+          }
+        } else if (getConnMode() === 'pc' || lang !== 'es') {
+          if (epoch === sessionEpoch && state.active) {
+            state = { ...state, lastError: 'Server unreachable — retrying on next sentence.' }
+            emitNow()
+          }
         } else {
           markPcReachable(false)
         }
@@ -414,7 +457,8 @@ async function drainFallbackQueue(epoch: number): Promise<void> {
       }
     }
 
-    if (!serverResponded && epoch === sessionEpoch && state.active && getConnMode() !== 'pc') {
+    // Only fall back to local Phone AI for Spanish (or explicit Phone-Only mode) and never on a transient timeout
+    if (!serverResponded && !timedOut && epoch === sessionEpoch && state.active && getConnMode() !== 'pc' && (lang === 'es' || getConnMode() === 'phone')) {
       const text = (await transcribeOffline(pcm, 'en')).trim()
       if (text.length >= 2) {
         if (STOP_CONV_RE.test(text.replace(/[.!?,]+$/g, '').trim())) {
@@ -457,15 +501,19 @@ function onFallbackPcm(pcm: Uint8Array): void {
   }
   const rms = Math.sqrt(sumSq / samples.length)
   const now = Date.now()
-  const thresh = Math.max(0.025, noiseFloor * 1.7)
+  const thresh = Math.max(0.035, noiseFloor * 1.85)
 
   if (rms >= thresh) {
+    if (rms < thresh * 1.35) {
+      noiseFloor = Math.min(0.12, noiseFloor * 0.992 + rms * 0.008)
+    }
     lastVoiceMs = now
     if (!inSpeech) {
       inSpeech = true
       speechStartSample = Math.max(0, totalWritten - samples.length - PRE_ROLL_SAMPLES)
     } else if (totalWritten - speechStartSample >= MAX_UTTERANCE_SAMPLES) {
       const slice = extractFallbackSlice(speechStartSample, totalWritten)
+      inSpeech = false
       speechStartSample = Math.max(0, totalWritten - OVERLAP_SAMPLES)
       if (slice) {
         if (fallbackQueue.length >= 6) fallbackQueue.shift()
@@ -474,7 +522,7 @@ function onFallbackPcm(pcm: Uint8Array): void {
       }
     }
   } else if (!inSpeech) {
-    noiseFloor = noiseFloor * 0.92 + rms * 0.08
+    noiseFloor = Math.min(0.12, noiseFloor * 0.90 + rms * 0.10)
   } else {
     const holdMs = totalWritten - speechStartSample >= SOFT_SPLIT_SAMPLES ? SOFT_SILENCE_HOLD_MS : SILENCE_HOLD_MS
     if (now - lastVoiceMs >= holdMs) {
@@ -493,8 +541,8 @@ function onFallbackPcm(pcm: Uint8Array): void {
 
 function onConversationPcm(pcm: Uint8Array): void {
   if (!state.active) return
-  // Pause sending mic audio ONLY while Piper is actively speaking so TTS never feeds back
-  if (isTtsEchoGateActive()) return
+  // Pause sending mic audio while Piper is speaking OR while Hey Omega wake is listening
+  if (isTtsEchoGateActive() || getVoiceWakeOverlayState() !== 'off') return
 
   if (!sonioxFailedForSession && sonioxWs && sonioxWs.readyState === WebSocket.OPEN) {
     sonioxWs.send(pcm)
@@ -535,7 +583,7 @@ export async function startCopilotConversation(lang?: CopilotLang): Promise<bool
 
   openSonioxSocket(targetLang, sessionEpoch)
 
-  const ok = await setClearVoiceAudioTap(onConversationPcm)
+  const ok = await setClearVoiceAudioTap(onConversationPcm, 'glasses', true)
   state = {
     ...state,
     listening: ok,

@@ -303,7 +303,7 @@ export function Connect() {
 
   return (
     <div className="space-y-3">
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+    <div className="rounded border border-black/15 bg-black/5 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-normal-subtitle">Server Connection</div>
@@ -393,7 +393,7 @@ export function Connect() {
       )}
     </div>
 
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+    <div className="rounded border border-black/15 bg-black/5 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-normal-subtitle">Personal Companion Bridge</div>
@@ -473,7 +473,7 @@ function TerminalBetaPreview() {
   }, [])
 
   return (
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+    <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
       <div className="space-y-0.5">
         <div className="text-normal-subtitle">AI Terminals — Beta Preview</div>
         <div className="text-xs text-text-dim">

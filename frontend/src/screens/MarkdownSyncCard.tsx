@@ -86,7 +86,7 @@ export function MarkdownSyncCard() {
   }
 
   return (
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+    <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-normal-subtitle">Markdown Folder Sync</div>
@@ -127,7 +127,7 @@ export function MarkdownSyncCard() {
             <label className="text-[11px] text-text-dim">Target Folder on Bridge Host (Linux / Mac):</label>
             <div className="flex gap-1.5">
               <input
-                className="flex-1 rounded border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs font-mono"
+                className="flex-1 rounded border border-black/25 bg-white px-2.5 py-1.5 text-xs font-mono text-black placeholder:text-neutral-600"
                 value={dirInput}
                 onChange={(e) => setDirInput(e.target.value)}
                 placeholder="~/OM3GA-Markdown"

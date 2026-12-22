@@ -1,3 +1,4 @@
+import { localBillingStatusHandler, localSearchHandler } from './search.ts'
 import 'dotenv/config'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { loadConfig, saveSettings, type SettingsUpdate } from './config.ts'
@@ -128,6 +129,9 @@ authed.use(express.json({ limit: '2mb' }))
 
 authed.get('/voiceprint/status', voiceprintStatusHandler)
 authed.delete('/voiceprint', voiceprintClearHandler)
+
+authed.post('/search', (req, res) => { void localSearchHandler(req, res) })
+authed.get('/billing/status', localBillingStatusHandler)
 
 authed.get('/config', (_req, res) => {
   res.json({
@@ -274,13 +278,14 @@ authed.post('/sms/reply', (req, res) => {
 })
 
 authed.get('/sms/pending', (req, res) => {
-  if (req.query?.relay !== 'mac') {
+  const relay = String(req.query?.relay ?? '')
+  if (relay !== 'mac') {
     res.json({ item: null })
     return
   }
   const raw = popPendingOutgoingSms()
   const item = raw ? { ...raw, recipient: raw.address || raw.sender } : null
-  if (item) console.log('[sms] handing queued reply to mac-relay:', item.address, item.body)
+  if (item) console.log(`[sms] handing queued reply to ${relay}-relay:`, item.address, item.body)
   res.json({ item })
 })
 
@@ -333,6 +338,18 @@ authed.post('/calls/dismiss', (req, res) => {
   const ok = dismissCall(id)
   res.json({ ok })
 })
+
+authed.post('/calls/action', async (req, res) => {
+  const action = String(req.body?.action ?? '').trim().toLowerCase()
+  if (action !== 'answer' && action !== 'decline') {
+    res.status(400).json({ ok: false, error: 'action must be "answer" or "decline"' })
+    return
+  }
+  const callId = String(req.body?.callId ?? req.body?.id ?? '').trim()
+  const dismissed = callId ? dismissCall(callId) : false
+  res.json({ ok: true, action, dismissed })
+})
+
 
 // -------- Notes (v0.2.29) ----------------------------------------------------
 authed.get('/notes', (_req, res) => {
@@ -468,7 +485,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`cc-g2-backend listening on http://0.0.0.0:${PORT}`)
 })
 
-const sonioxRelay = attachSonioxRelay(server, (tok) => !config.token || checkToken(tok ?? '', config.token))
+const sonioxRelay = attachSonioxRelay(server, (tok) => !cfg.token || checkToken(tok ?? '', cfg.token))
 
 function shutdown() {
   console.log('\n[shutdown] saving state and killing child CLIs...')

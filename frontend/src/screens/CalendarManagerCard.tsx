@@ -389,7 +389,7 @@ export function CalendarManagerCard() {
       )}
 
       {/* Main Agenda Header & Controls */}
-      <div className="rounded border border-white/15 bg-black/25 p-3 space-y-2.5">
+      <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-normal-subtitle">Calendar &amp; Daily Agenda</div>
@@ -449,7 +449,7 @@ export function CalendarManagerCard() {
 
         {/* Upcoming Agenda List */}
         {events.length === 0 ? (
-          <div className="rounded border border-white/10 bg-black/20 p-3 text-xs text-text-dim">
+          <div className="rounded border border-black/15 bg-white p-3 text-xs text-text-dim">
             {getConnectedCalendarNames().length === 0
               ? 'No calendar connected — nothing synced yet. Connect a feed below, or tap + Event to save a local OM3GA reminder.'
               : 'No scheduled events in this view.'}
@@ -503,7 +503,7 @@ export function CalendarManagerCard() {
       </div>
 
       {/* Connected Calendar Feeds */}
-      <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+      <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-normal-subtitle">Connected Calendars</div>

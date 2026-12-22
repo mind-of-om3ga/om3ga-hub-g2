@@ -42,12 +42,13 @@ function extractJsonObject(raw: string): Record<string, unknown> {
   return JSON.parse(stripped) as Record<string, unknown>
 }
 
-async function callGeminiJson(systemPrompt: string, userText: string): Promise<Record<string, unknown>> {
+async function callGeminiJson(systemPrompt: string, userText: string, model?: string): Promise<Record<string, unknown>> {
+  const useModel = model ?? GEMINI_MODEL
   const apiKey = (process.env.GEMINI_API_KEY ?? '').trim()
   if (!apiKey) throw new Error('GEMINI_API_KEY missing in backend/.env')
 
   const resp = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${useModel}:generateContent`,
     {
       method: 'POST',
       headers: {
@@ -214,7 +215,7 @@ function measurePcm(pcm: Buffer): { sec: number; peak: number; rms: number } {
   }
 }
 
-function buildConversationAudioPrompt(lang: CopilotLang): string {
+function buildConversationAudioPrompt(lang: CopilotLang, extraContext = ''): string {
   const noGuess =
     'If the clip is ONLY silence, room hum, clicks, or breathing with no intelligible words, return {"empty":true}. Otherwise translate ALL spoken words faithfully without skipping clauses.'
   if (lang === 'ru') {
@@ -245,10 +246,12 @@ function buildConversationAudioPrompt(lang: CopilotLang): string {
 async function callGeminiConverseOnce(
   apiKey: string,
   lang: CopilotLang,
-  wavBase64: string
+  wavBase64: string,
+  extraContext = ''
 ): Promise<{ parsed: Record<string, unknown>; finishReason: string }> {
+  const useModel = GEMINI_MODEL
   const resp = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${useModel}:generateContent`,
     {
       method: 'POST',
       headers: {
@@ -260,7 +263,7 @@ async function callGeminiConverseOnce(
           {
             role: 'user',
             parts: [
-              { text: buildConversationAudioPrompt(lang) },
+              { text: buildConversationAudioPrompt(lang, extraContext) },
               {
                 inlineData: {
                   mimeType: 'audio/wav',
@@ -320,12 +323,13 @@ export async function copilotConverseAudioHandler(req: Request, res: Response): 
   const wavBase64 = pcmToWavBuffer(pcm, 16000).toString('base64')
 
   try {
+    let extraCtx = ''
     let out: { parsed: Record<string, unknown>; finishReason: string }
     try {
-      out = await callGeminiConverseOnce(apiKey, lang, wavBase64)
+      out = await callGeminiConverseOnce(apiKey, lang, wavBase64, extraCtx)
     } catch (firstErr) {
       logConv(`[copilot-conv:${lang}] retry after error: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}`)
-      out = await callGeminiConverseOnce(apiKey, lang, wavBase64)
+      out = await callGeminiConverseOnce(apiKey, lang, wavBase64, extraCtx)
     }
 
     const { parsed, finishReason } = out

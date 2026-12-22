@@ -119,6 +119,31 @@ export function dismissLiveCallAlert(): void {
   emitSmsAndCalls()
 }
 
+export async function performLiveCallAction(action: 'answer' | 'decline'): Promise<string | null> {
+  const active = getLiveCallAlert()
+  if (!active) return null
+  const { call } = active
+  dismissLiveCallAlert()
+  const { baseUrl } = getBackendConfig()
+  if (baseUrl) {
+    try {
+      await fetch(`${baseUrl.replace(/\/$/, '')}/api/calls/action`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          action,
+          callId: call.id,
+          address: call.address,
+          caller: call.caller,
+        }),
+      })
+    } catch (err) {
+      console.warn('[sms] call action post failed:', err)
+    }
+  }
+  return call.caller || call.address || 'Caller'
+}
+
 function getBackendConfig(): { baseUrl: string; token: string } {
   const c = store.getCompanionCreds()
   return {

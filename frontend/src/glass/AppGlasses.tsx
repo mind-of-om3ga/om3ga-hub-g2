@@ -3,12 +3,14 @@ import { subscribeMedia } from '../mediaClient'
 import { subscribeClearVoice } from '../clearVoiceClient'
 import { subscribeCopilotConversation } from '../copilotConversationClient'
 import { subscribeDisplayState, setDisplayOff } from '../displayState'
-import { startVoiceWakeEngine, subscribeVoiceWake, setVoiceWakePaused } from '../voiceWakeClient'
+import { startVoiceWakeEngine, subscribeVoiceWake, setVoiceWakePaused, registerAppActionVoiceBridge, stripTrailingOmegaStop, tryInterceptForegroundOmegaCommand, resetVoiceWakeForConfirm } from '../voiceWakeClient'
 import { startDriveNavigation, subscribeDriveNav } from '../driveNavClient'
+import { subscribeAudioNotes } from '../audioNotesClient'
 import { startTickerPolling } from '../xrpTicker'
 import { subscribeOffline, startOfflineAutoEngine } from '../offlineEngine'
 import { askO3, subscribeO3 } from '../o3Client'
-import { askGrok, subscribeGrok } from '../grokClient'
+import { askOmegaSearch, subscribeSearch } from '../searchClient'
+import { askGrok, subscribeGrok, getActiveGrokSessionId } from '../grokClient'
 import { sendVoiceEmailReply, subscribeEmail } from '../emailClient'
 import { subscribeHubConfig, startHubAuxEngines } from '../hubConfig'
 import { refreshSms, startSmsPolling, getActiveSmsRecipient, setActiveSmsRecipient, sendSmsReply, triggerLiveCallAlert } from '../smsClient'
@@ -43,6 +45,7 @@ import {
 } from '../api'
 import type { AppMode, SseEvent } from '../types'
 import { startCapture, stopCapture } from '../audio'
+import { markVoiceCanceled } from '../om3gaConfig'
 
 function fallbackModeAfterRecording(): AppMode {
   return 'main'
@@ -83,11 +86,12 @@ export function AppGlasses() {
     const unsubOff = subscribeOffline(() => setOm3gaTick((n) => n + 1))
     const stopAutoOff = startOfflineAutoEngine(() => store.getState().backendUrl)
     const unsubO3 = subscribeO3(() => setOm3gaTick((n) => n + 1))
+    const unsubSearch = subscribeSearch(() => setOm3gaTick((n) => n + 1))
     const unsubGrok = subscribeGrok(() => setOm3gaTick((n) => n + 1))
     const unsubEmail = subscribeEmail(() => setOm3gaTick((n) => n + 1))
     const unsubCfg = subscribeHubConfig(() => setOm3gaTick((n) => n + 1))
     const stopAux = startHubAuxEngines()
-    return () => { unsubSms(); unsubXrp(); unsubNotes(); unsubOff(); stopAutoOff(); unsubO3(); unsubGrok(); unsubEmail(); unsubCfg(); stopAux() }
+    return () => { unsubSms(); unsubXrp(); unsubNotes(); unsubOff(); stopAutoOff(); unsubO3(); unsubSearch(); unsubGrok(); unsubEmail(); unsubCfg(); stopAux() }
   }, [])
 
   useEffect(() => {
@@ -112,18 +116,19 @@ export function AppGlasses() {
   useEffect(() => {
     const stopWake = startVoiceWakeEngine()
     const unsubWake = subscribeVoiceWake(() => setOm3gaTick((n) => n + 1))
-    return () => { stopWake(); unsubWake() }
+    const unsubRec = subscribeAudioNotes(() => setOm3gaTick((n) => n + 1))
+    return () => { stopWake(); unsubWake(); unsubRec() }
   }, [])
   const state = useAppState()
   const navigate = useNavigate()
   const location = useLocation()
 
+  // Keep wake engine active during recording/transcribing so any valid "Omega, ..." command interrupts cleanly
   useEffect(() => {
-    const appVoiceBusy =
-      isRecordingMode(state.mode) ||
-      state.mode === 'transcribing' ||
-      state.mode === 'confirming-transcript'
-    setVoiceWakePaused(appVoiceBusy)
+    setVoiceWakePaused(false)
+    if (state.mode === 'confirming-transcript') {
+      resetVoiceWakeForConfirm()
+    }
   }, [state.mode])
 
   useEffect(() => {
@@ -257,11 +262,27 @@ export function AppGlasses() {
   snapshotRef.current = snapshot
   const getSnapshot = useCallback(() => snapshotRef.current, [])
 
+  const stoppingRecRef = useRef(false)
+
+  const recordingGenRef = useRef(0)
+
   async function beginRecording(mode: 'recording-new' | 'recording-turn') {
+    const gen = ++recordingGenRef.current
+    stoppingRecRef.current = false
     store.enterMode(mode)
     try {
-      await startCapture()
+      await startCapture({
+        autoStopSilenceMs: 2000,
+        initialWaitMs: 10000,
+        maxDurationMs: 25000,
+        onAutoStop: () => {
+          if (stoppingRecRef.current || gen !== recordingGenRef.current) return
+          if (mode === 'recording-new') void actions.current.stopNewRecordingAndTranscribe()
+          else void actions.current.stopTurnRecordingAndSend()
+        },
+      })
     } catch (err) {
+      if (gen !== recordingGenRef.current) return
       console.error('[glass] startCapture failed:', err)
       setCustomVoiceIntent(null)
       store.setError('Mic open failed')
@@ -270,19 +291,33 @@ export function AppGlasses() {
   }
 
   async function finishRecordingToText(): Promise<string | null> {
-    const pcm = await stopCapture()
-    if (!pcm || pcm.length === 0) {
-      store.setError("Didn't catch that")
-      return null
+    if (stoppingRecRef.current) return null
+    const gen = recordingGenRef.current
+    stoppingRecRef.current = true
+    try {
+      const pcm = await stopCapture()
+      if (gen !== recordingGenRef.current) return null
+      if (!pcm || pcm.length === 0) {
+        store.setError("Didn't catch that")
+        return null
+      }
+      store.enterMode('transcribing')
+      const lang = getCustomVoiceLang()
+      const rawText = await transcribeAudio(pcm, lang)
+      if (gen !== recordingGenRef.current) return null
+      if (rawText && (await tryInterceptForegroundOmegaCommand(rawText))) {
+        return null
+      }
+      if (gen !== recordingGenRef.current) return null
+      const text = rawText ? stripTrailingOmegaStop(rawText) : ''
+      if (!text || text.length < 2) {
+        store.setError("Didn't catch that")
+        return null
+      }
+      return text
+    } finally {
+      stoppingRecRef.current = false
     }
-    store.enterMode('transcribing')
-    const lang = getCustomVoiceLang()
-    const text = await transcribeAudio(pcm, lang)
-    if (!text || text.length < 2) {
-      store.setError("Didn't catch that")
-      return null
-    }
-    return text
   }
 
   async function executeTranscriptFlow(flow: 'new' | 'turn') {
@@ -298,6 +333,14 @@ export function AppGlasses() {
         store.setPendingTranscript(null)
         store.enterMode('main')
         void askO3(msg, 'glasses')
+        return
+      }
+      if (customIntent.kind === 'search-ask') {
+        const q = pendingText.trim()
+        setCustomVoiceIntent(null)
+        store.setPendingTranscript(null)
+        store.enterMode('main')
+        void askOmegaSearch(q)
         return
       }
       if (customIntent.kind === 'nav-dest') {
@@ -437,6 +480,8 @@ export function AppGlasses() {
       void beginRecording('recording-turn')
     },
     cancelRecording() {
+      recordingGenRef.current += 1
+      stoppingRecRef.current = false
       void stopCapture().catch(() => {})
       setCustomVoiceIntent(null)
       setActiveSmsRecipient(null)
@@ -445,8 +490,10 @@ export function AppGlasses() {
       store.enterMode(fallbackModeAfterRecording())
     },
     async stopNewRecordingAndTranscribe() {
+      const gen = recordingGenRef.current
       try {
         const text = await finishRecordingToText()
+        if (gen !== recordingGenRef.current) return
         if (text == null) {
           setCustomVoiceIntent(null)
           store.enterMode('main')
@@ -456,6 +503,7 @@ export function AppGlasses() {
         store.setConfirmTranscriptFlow('new')
         store.enterMode('confirming-transcript')
       } catch (err) {
+        if (gen !== recordingGenRef.current) return
         console.error('[glass] transcribe failed:', err)
         setCustomVoiceIntent(null)
         store.setError('Transcription failed')
@@ -467,8 +515,10 @@ export function AppGlasses() {
       const smsTo = getActiveSmsRecipient()
       const sid = store.getState().activeSessionId
       if (!sid && !smsTo && !customIntent) { store.enterMode('main'); return }
+      const gen = recordingGenRef.current
       try {
         const text = await finishRecordingToText()
+        if (gen !== recordingGenRef.current) return
         if (text == null) {
           setActiveSmsRecipient(null)
           if (smsTo) store.setError('No speech heard — 2tap to retry')
@@ -479,6 +529,7 @@ export function AppGlasses() {
         store.setConfirmTranscriptFlow('turn')
         store.enterMode('confirming-transcript')
       } catch (err) {
+        if (gen !== recordingGenRef.current) return
         console.error('[glass] follow-up turn failed:', err)
         setActiveSmsRecipient(null)
         store.setError(smsTo ? 'Reply failed — 2tap to retry' : 'Turn failed')
@@ -576,6 +627,67 @@ export function AppGlasses() {
       }
     },
   })
+
+  useEffect(() => {
+    registerAppActionVoiceBridge((act) => {
+      const curMode = store.getState().mode
+      if (act === 'confirm-accept') {
+        if (curMode !== 'confirming-transcript') return false
+        actions.current.confirmTranscript()
+        return true
+      }
+      if (act === 'confirm-retry') {
+        if (curMode !== 'confirming-transcript') return false
+        actions.current.retryTranscript()
+        return true
+      }
+      if (act === 'confirm-cancel') {
+        if (curMode !== 'confirming-transcript') return false
+        markVoiceCanceled()
+        actions.current.cancelTranscript()
+        return true
+      }
+      if (act === 'abort-recording') {
+        if (
+          !isRecordingMode(curMode) &&
+          curMode !== 'transcribing' &&
+          curMode !== 'confirming-transcript'
+        ) {
+          return false
+        }
+        actions.current.cancelRecording()
+        return true
+      }
+      if (act === 'submit-recording') {
+        if (curMode === 'recording-new') {
+          void actions.current.stopNewRecordingAndTranscribe()
+          return true
+        }
+        if (curMode === 'recording-turn') {
+          void actions.current.stopTurnRecordingAndSend()
+          return true
+        }
+        return false
+      }
+      if (act === 'grok-new-chat') {
+        if (isRecordingMode(curMode) || curMode === 'transcribing' || curMode === 'confirming-transcript') {
+          actions.current.cancelRecording()
+        }
+        setCustomVoiceIntent({ kind: 'grok-ask', sessionId: null })
+        actions.current.startNewRecording()
+        return true
+      }
+      if (act === 'grok-reply') {
+        if (isRecordingMode(curMode) || curMode === 'transcribing' || curMode === 'confirming-transcript') {
+          actions.current.cancelRecording()
+        }
+        setCustomVoiceIntent({ kind: 'grok-ask', sessionId: getActiveGrokSessionId() })
+        actions.current.startNewRecording()
+        return true
+      }
+      return false
+    })
+  }, [])
 
   const handleGlassAction = useCallback(
     (

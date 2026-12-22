@@ -208,6 +208,7 @@ export async function transcribeHandler(req: Request, res: Response): Promise<vo
     return
   }
 
+
   if (lang !== 'en') {
     try {
       const text = await transcribeForeignWithGemini(wavBuffer, lang)

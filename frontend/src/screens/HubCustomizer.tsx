@@ -1,3 +1,4 @@
+import { MovieModeFullScreenHost, openMovieModeController } from './MovieModeController'
 import { useAppState } from '../store'
 import { useEffect, useState, useRef } from 'react'
 import { Badge, Button, Select, Divider, type SelectOption } from 'even-toolkit/web'
@@ -116,6 +117,7 @@ import { SavedMdFilesCard, HomeSavedFilesBadge, MdAutoSaveBar } from './SavedMdF
 import { type MdFileSource } from '../mdFilesClient'
 import { saveClearVoiceTranscriptToMdNow } from '../clearVoiceClient'
 import { saveCopilotConversationToMdNow } from '../copilotConversationClient'
+import { PaidServicesCard } from './PaidServicesCard'
 
 type PhoneTab =
   | 'home'
@@ -173,7 +175,7 @@ function ClearVoiceDimRow() {
   const cv = getClearVoiceState()
   return (
     <div className="border-t border-white/10 pt-2">
-      <div className="flex items-center justify-between rounded border border-white/10 bg-black/20 px-2 py-1.5">
+      <div className="flex items-center justify-between rounded border border-black/15 bg-white px-2 py-1.5">
         <div className="pr-2">
           <div className="text-[11px] font-medium">
             Dim Own Voice (Default ON) · Engine: {cv.engine === 'local' ? 'LOCAL' : 'PC'}
@@ -293,7 +295,7 @@ function DisplayBrightnessCard() {
   }
 
   return (
-    <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+    <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-normal-subtitle">Glasses Display &amp; Brightness</div>
@@ -476,7 +478,7 @@ function UserNotesCard({ onOpenReadme }: { onOpenReadme: () => void }) {
     }
   }
   return (
-    <div ref={cardRef} className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+    <div ref={cardRef} className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-normal-subtitle">Quick Reference &amp; Status Icons</div>
@@ -735,25 +737,46 @@ function ClearVoiceFullScreen({ onOpenMdFiles }: { onOpenMdFiles: (src: MdFileSo
         </div>
       </div>
 
-      {/* Movie Mode (Dark-Theater Closed Captioning at Level 1) */}
+      {/* Movie Mode (Dark-Theater Closed Captioning v2) */}
       <div className="rounded-xl border border-black/15 bg-black/5 p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[17px] font-bold">
             {cv.active && cv.movieMode ? '● Movie Mode Live (CC)' : 'Movie Mode (Closed Captions)'}
           </div>
-          <Badge>{cv.active && cv.movieMode ? '● LIVE · L1' : 'Level 1 Ready'}</Badge>
+          <Badge>{cv.active && cv.movieMode ? '● LIVE · L3' : 'Theater Ready'}</Badge>
         </div>
         <div className="text-[14px] text-text-dim leading-snug">
-          Pure closed captioning at the bottom of your view for dark theaters. Skips own-voice dimming, drops display brightness to Level 1 (20%), and restores your brightness when stopped.
+          Opens a dark full-screen theater controller with live brightness (default Level 3), top-to-bottom caption placement, Phone/G2 mic toggle, and boosted dialogue sensitivity.
         </div>
-        <Button
-          variant={cv.active && cv.movieMode ? 'secondary' : 'highlight'}
-          size="default"
-          className="w-full min-h-[48px] text-[16px] font-semibold"
-          onClick={() => void (cv.active && cv.movieMode ? stopClearVoice() : startMovieMode())}
-        >
-          {cv.active && cv.movieMode ? 'Stop Movie Mode' : 'Start Movie Mode (Level 1)'}
-        </Button>
+        {cv.active && cv.movieMode ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="highlight"
+              size="default"
+              className="w-full min-h-[48px] text-[15px] font-semibold"
+              onClick={() => openMovieModeController()}
+            >
+              Open Controls
+            </Button>
+            <Button
+              variant="secondary"
+              size="default"
+              className="w-full min-h-[48px] text-[15px] font-semibold"
+              onClick={() => void stopClearVoice()}
+            >
+              Stop Movie Mode
+            </Button>
+          </div>
+        ) : (
+          <Button
+            variant="highlight"
+            size="default"
+            className="w-full min-h-[48px] text-[16px] font-semibold"
+            onClick={() => void startMovieMode()}
+          >
+            Start Movie Mode (Level 3)
+          </Button>
+        )}
       </div>
 
       {/* Dim Own Voice */}
@@ -1030,6 +1053,9 @@ function CopilotPhoneScreen() {
   const [flipped, setFlipped] = useState(false)
   const [showInstructions, setShowInstructions] = useState(false)
   const [draft, setDraft] = useState('')
+  const [quickLang, setQuickLang] = useState<CopilotLang>(() => getCopilotLang())
+  const [quickDir, setQuickDir] = useState<'en-to-lang' | 'lang-to-en'>('en-to-lang')
+  const [quickMuted, setQuickMuted] = useState(false)
   const [userScrolledUp, setUserScrolledUp] = useState(false)
   const feedRef = useRef<HTMLDivElement | null>(null)
 
@@ -1066,15 +1092,20 @@ function CopilotPhoneScreen() {
   const activeLang = getCopilotLang()
   const activeMeta = getCopilotLangMeta(activeLang)
   const latestManual = getLatestSpanishResult()
-  const history = getCopilotHistory().filter((r) => r.mode === 'say' && r.spanishPhrase)
+  const quickMeta = getCopilotLangMeta(quickLang)
+  const history = getCopilotHistory().filter(
+    (r) => (r.mode === 'say' && r.spanishPhrase) || (r.mode === 'them' && r.english),
+  )
   const busy = isSpanishBusy() || conv.busy
 
   const convOutgoing = conv.latestOutgoing
   const useConvCard = conv.active || (convOutgoing && (!latestManual || convOutgoing.ts >= latestManual.ts))
 
-  const displayLang = useConvCard
-    ? (convOutgoing?.lang ?? conv.lang)
-    : (latestManual?.lang ?? activeLang)
+  const displayLang = conv.active
+    ? conv.lang
+    : useConvCard
+      ? (convOutgoing?.lang ?? activeLang)
+      : (latestManual?.lang ?? activeLang)
   const displayMeta = getCopilotLangMeta(displayLang)
 
   const primaryText = useConvCard
@@ -1116,12 +1147,15 @@ function CopilotPhoneScreen() {
     e.preventDefault()
     const clean = draft.trim()
     if (!clean || busy) return
-    if (prefs.copilotSpeakAloud) unlockCopilotAudio()
+    if (!quickMuted) unlockCopilotAudio()
     setDraft('')
-    await translateSpanish('say', clean)
+    await translateSpanish(quickDir === 'en-to-lang' ? 'say' : 'them', clean, {
+      lang: quickLang,
+      autoSpeak: !quickMuted,
+    })
   }
 
-  function handleReplay(text?: string, lang?: CopilotLang) {
+  function handleReplay(text?: string, lang?: CopilotLang | 'en') {
     const t = text ?? primaryText
     const l = lang ?? displayLang
     if (!t) return
@@ -1130,7 +1164,7 @@ function CopilotPhoneScreen() {
   }
 
   const instructionsPanel = showInstructions ? (
-    <div className="rounded-xl border border-white/20 bg-black/45 p-3.5 space-y-2 text-[13px] text-white/85 leading-relaxed">
+    <div className="rounded-xl border border-neutral-700 bg-neutral-900 p-3.5 space-y-2 text-[13px] text-white/90 leading-relaxed">
       <div className="flex items-center justify-between">
         <span className="font-bold text-white">How Conversation Mode Works</span>
         <Button variant="ghost" size="sm" onClick={() => setShowInstructions(false)}>
@@ -1147,42 +1181,77 @@ function CopilotPhoneScreen() {
     </div>
   ) : null
 
-  const manualResultCard = !conv.active && latestManual && primaryText ? (
-    <div className="rounded-xl border border-white/20 bg-black/50 p-4 space-y-2.5">
+  const manualLang = latestManual?.lang ?? quickLang
+  const manualMeta = getCopilotLangMeta(manualLang)
+  const manualIsReverse = latestManual?.mode === 'them'
+  const manualPrimary = latestManual
+    ? manualIsReverse
+      ? latestManual.english
+      : latestManual.spanishPhrase
+    : ''
+  const manualSub = latestManual
+    ? manualIsReverse
+      ? latestManual.heard
+      : latestManual.english || latestManual.heard
+    : ''
+  const manualPronunciation =
+    latestManual && !manualIsReverse ? (latestManual.pronunciation || '').trim() : ''
+  const manualSpeakLang: CopilotLang | 'en' = manualIsReverse ? 'en' : manualLang
+  const manualSpeakText =
+    false
+      ? manualPronunciation
+      : manualPrimary
+  const manualDirectionLabel = manualIsReverse
+    ? `${manualMeta.upper} → ENGLISH`
+    : `ENGLISH → ${manualMeta.upper}`
+
+  const manualResultCard = !conv.active && latestManual && manualPrimary ? (
+    <div className="rounded-xl border border-neutral-700 bg-neutral-900 p-4 space-y-2.5 text-white">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-bold tracking-wide">{displayMeta.upper}</span>
+        <span className="text-[12px] font-bold tracking-wide text-white/80">
+          {manualDirectionLabel}
+        </span>
         <div className="flex items-center gap-1.5">
           <Button
             variant={tts.speaking ? 'danger' : 'secondary'}
             size="sm"
-            disabled={!canSpeak && !tts.speaking}
+            disabled={!manualSpeakText && !tts.speaking}
             onClick={() => {
               if (tts.speaking) stopCopilotSpeech()
-              else handleReplay()
+              else handleReplay(manualSpeakText, manualSpeakLang)
             }}
           >
             {tts.speaking ? '■ Stop' : '🔊 Replay'}
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
+          <button
+            type="button"
             onClick={() => {
               stopCopilotSpeech()
               clearLatestSpanish()
             }}
+            className="rounded-lg px-3 py-2 text-[14px] font-bold hover:opacity-90 active:opacity-75 disabled:opacity-45 transition-opacity"
+            style={{ backgroundColor: '#27272a', color: '#ffffff', border: '1.5px solid #d4d4d8' }}
           >
             Clear
-          </Button>
+          </button>
         </div>
       </div>
       <div className="text-[24px] sm:text-[28px] font-bold leading-snug text-white break-words">
-        {primaryText}
+        {manualPrimary}
       </div>
-      {prefs.copilotShowEnglishSub && subEnglish && (
-        <div className="text-[13px] text-white/60 leading-snug">{subEnglish}</div>
+      {manualPronunciation && (
+        <div className="rounded-lg bg-white/10 px-3 py-2 text-[14px] text-amber-200 leading-snug break-words">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300/80 mr-1.5">
+            Phonetic:
+          </span>
+          {manualPronunciation}
+        </div>
+      )}
+      {manualSub && (
+        <div className="text-[13px] text-white/65 leading-snug">{manualSub}</div>
       )}
     </div>
-  ) : null
+    ) : null
 
   if (conv.active) {
     return (
@@ -1223,17 +1292,19 @@ function CopilotPhoneScreen() {
               >
                 {flipped ? '⇅ Flipped' : '⇅ Flip'}
               </Button>
-              <Button
-                variant={prefs.copilotSpeakAloud ? 'highlight' : 'ghost'}
-                size="sm"
-                className="whitespace-nowrap"
+              <button
+                type="button"
                 onClick={handleToggleSpeaker}
+                className={`whitespace-nowrap min-h-[34px] px-3 rounded-lg border-2 text-[12px] font-extrabold tracking-tight shadow-sm transition-colors ${
+                  prefs.copilotSpeakAloud
+                    ? 'bg-emerald-400 border-emerald-200 text-black active:bg-emerald-300'
+                    : 'bg-white border-white text-black active:bg-neutral-200'
+                }`}
               >
-                {prefs.copilotSpeakAloud ? '🔊 ON' : '🔇 OFF'}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+                {prefs.copilotSpeakAloud ? '🔊 Speak ON' : '🔇 Speak OFF'}
+              </button>
+              <button
+                type="button"
                 disabled={outgoingEntries.length === 0}
                 onClick={() => {
                   stopCopilotSpeech()
@@ -1241,9 +1312,11 @@ function CopilotPhoneScreen() {
                   clearCopilotConversationHistory()
                   setUserScrolledUp(false)
                 }}
+                className="whitespace-nowrap min-h-[34px] px-3 rounded-lg text-[12px] font-extrabold tracking-tight shadow-sm hover:opacity-90 active:opacity-75 disabled:opacity-55 transition-opacity"
+                style={{ backgroundColor: '#27272a', color: '#ffffff', border: '1.5px solid #e4e4e7' }}
               >
                 Clear
-              </Button>
+              </button>
               <button
                 type="button"
                 aria-label="Close full-screen translation"
@@ -1345,7 +1418,7 @@ function CopilotPhoneScreen() {
   return (
     <div className="space-y-3">
       {/* STANDBY: Compact Start Controls (full-screen opens on Start) */}
-      <div className="rounded-xl border border-white/20 bg-black/35 p-3.5 space-y-3">
+      <div className="rounded-xl border border-black/15 bg-black/5 p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[16px] font-bold">Conversation Mode</div>
           <Button
@@ -1357,14 +1430,14 @@ function CopilotPhoneScreen() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-black/30 p-2.5">
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-black/15 bg-white p-2.5">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-text-dim">Me</div>
-            <div className="text-[15px] font-semibold text-white mt-0.5">English</div>
+            <div className="text-[15px] font-semibold text-black mt-0.5">English</div>
           </div>
           <div>
             <div className="text-[11px] uppercase tracking-wider text-text-dim">Them</div>
-            <div className="flex gap-1 mt-0.5">
+            <div className="flex flex-wrap gap-1 mt-0.5">
               {COPILOT_LANGS.map((lang) => (
                 <Button
                   key={lang.id}
@@ -1388,18 +1461,22 @@ function CopilotPhoneScreen() {
           ▶ Start Conversation ({activeMeta.name})
         </Button>
 
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/10">
           <div className="text-[13px] font-medium">
             Output: {prefs.copilotSpeakAloud ? 'Text + Speaker' : 'Text Only'}
           </div>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant={prefs.copilotSpeakAloud ? 'highlight' : 'secondary'}
-              size="sm"
+            <button
+              type="button"
               onClick={handleToggleSpeaker}
+              className={`whitespace-nowrap min-h-[36px] px-3 rounded-lg border-2 text-[13px] font-extrabold tracking-tight shadow-sm transition-colors ${
+                prefs.copilotSpeakAloud
+                  ? 'bg-emerald-400 border-emerald-200 text-black active:bg-emerald-300'
+                  : 'bg-white border-white text-black active:bg-neutral-200'
+              }`}
             >
-              {prefs.copilotSpeakAloud ? '🔊 Speaker ON' : 'Speaker OFF'}
-            </Button>
+              {prefs.copilotSpeakAloud ? '🔊 Speaker ON' : '🔇 Speaker OFF'}
+            </button>
             <Button
               variant="ghost"
               size="sm"
@@ -1411,28 +1488,21 @@ function CopilotPhoneScreen() {
         </div>
       </div>
       {instructionsPanel}
-      {manualResultCard}
 
       {/* Live Audit Log */}
       {conv.entries.length > 0 && (
-        <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+        <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
           <div className="text-[13px] font-semibold text-text-dim">Conversation Log</div>
           <div className="space-y-1.5 max-h-[220px] overflow-y-auto">
             {[...conv.entries].reverse().slice(0, 10).map((e) => (
               <div
                 key={e.id}
-                className="rounded border border-white/10 bg-black/30 px-3 py-2 text-[13px] space-y-0.5"
+                className="rounded border border-black/15 bg-white px-3 py-2 text-[13px] space-y-0.5"
               >
                 {e.speaker === 'them' ? (
-                  <>
-                    <div className="font-semibold text-emerald-300">THEM: {e.english}</div>
-                    {e.target && <div className="text-[11px] text-text-dim">{e.target}</div>}
-                  </>
+                  <div className="font-semibold text-emerald-800">THEM: {e.english}</div>
                 ) : (
-                  <>
-                    <div className="font-semibold text-white">YOU: {e.english}</div>
-                    <div className="text-[12px] text-sky-300">→ {e.target}</div>
-                  </>
+                  <div className="font-semibold text-black">YOU: {e.english}</div>
                 )}
               </div>
             ))}
@@ -1440,38 +1510,105 @@ function CopilotPhoneScreen() {
         </div>
       )}
 
-      {/* Quick Type */}
-      <form onSubmit={(e) => void handleQuickSend(e)} className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
-        <div className="text-xs font-semibold text-text-dim">Quick Type Translator (Manual)</div>
-        <div className="flex gap-2">
+      {/* Quick Type Translator (Manual) */}
+      <div className="rounded-xl border border-black/15 bg-black/5 p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[15px] font-bold text-black">Quick Type Translator</div>
+          <button
+            type="button"
+            onClick={() => {
+              const nextMuted = !quickMuted
+              if (nextMuted) stopCopilotSpeech()
+              else unlockCopilotAudio()
+              setQuickMuted(nextMuted)
+            }}
+            className={`whitespace-nowrap min-h-[32px] px-2.5 rounded-lg border text-[12px] font-bold transition-colors ${
+              quickMuted
+                ? 'bg-white border-black/25 text-neutral-700 active:bg-neutral-100'
+                : 'bg-emerald-400 border-emerald-700 text-black active:bg-emerald-300'
+            }`}
+          >
+            {quickMuted ? '🔇 Muted' : '🔊 Auto-Speak'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/15 bg-white p-2">
+          <div className="flex flex-wrap gap-1">
+            {COPILOT_LANGS.map((lang) => (
+              <Button
+                key={lang.id}
+                variant={quickLang === lang.id ? 'highlight' : 'ghost'}
+                size="sm"
+                onClick={() => setQuickLang(lang.id)}
+              >
+                {lang.short}
+              </Button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickDir((d) => (d === 'en-to-lang' ? 'lang-to-en' : 'en-to-lang'))}
+            className="rounded-lg border border-black/25 bg-neutral-100 hover:bg-neutral-200 active:bg-neutral-300 px-2.5 py-1.5 text-[12px] font-bold text-black whitespace-nowrap"
+          >
+            {quickDir === 'en-to-lang'
+              ? `English → ${quickMeta.name} ⇄`
+              : `${quickMeta.name} → English ⇄`}
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleQuickSend(e)} className="flex gap-2">
           <input
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Type English -> ${activeMeta.name}…`}
-            className="flex-1 rounded border border-white/15 bg-black/40 px-3 py-2 text-[14px] text-white"
+            placeholder={
+              quickDir === 'en-to-lang'
+                ? `Type English → ${quickMeta.name}…`
+                : `Type ${quickMeta.name} → English…`
+            }
+            className="flex-1 rounded border border-black/25 bg-white px-3 py-2 text-[14px] text-black placeholder:text-neutral-600"
           />
-          <Button type="submit" variant="secondary" size="default" disabled={busy || !draft.trim()}>
-            {busy ? '…' : 'Send'}
+          <Button type="submit" variant="highlight" size="default" disabled={busy || !draft.trim()}>
+            {busy ? '…' : 'Translate'}
           </Button>
-        </div>
-      </form>
+        </form>
+
+        {manualResultCard}
+      </div>
 
       {history.length > 0 && !conv.active && (
-        <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+        <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
           <div className="text-[13px] font-semibold text-text-dim">Recent Phrases</div>
           <div className="space-y-1.5">
-            {history.slice(0, 5).map((item) => (
-              <button
-                key={item.ts}
-                type="button"
-                onClick={() => handleReplay(item.spanishPhrase, item.lang ?? activeLang)}
-                className="w-full text-left rounded border border-white/10 bg-black/30 hover:bg-black/50 px-3 py-2 space-y-0.5"
-              >
-                <div className="text-[14px] font-semibold text-white">{item.spanishPhrase}</div>
-                <div className="text-[11px] text-text-dim">{item.english || item.heard}</div>
-              </button>
-            ))}
+            {history.slice(0, 5).map((item) => {
+              const isRev = item.mode === 'them'
+              const iLang = item.lang ?? activeLang
+              const iMeta = getCopilotLangMeta(iLang)
+              const primary = isRev ? item.english : item.spanishPhrase
+              const secondary = isRev ? item.heard : item.english || item.heard
+              const phonetic = !isRev ? (item.pronunciation || '').trim() : ''
+              const speakLang: CopilotLang | 'en' = isRev ? 'en' : iLang
+              const speakTxt = primary
+              return (
+                <button
+                  key={item.ts}
+                  type="button"
+                  onClick={() => handleReplay(speakTxt, speakLang)}
+                  className="w-full text-left rounded border border-black/15 bg-white hover:bg-black/5 px-3 py-2 space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[14px] font-semibold text-black">{primary}</div>
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-text-dim shrink-0">
+                      {isRev ? `${iMeta.short}→EN` : `EN→${iMeta.short}`}
+                    </span>
+                  </div>
+                  {phonetic && (
+                    <div className="text-[12px] font-medium text-amber-900">{phonetic}</div>
+                  )}
+                  <div className="text-[11px] text-text-dim">{secondary}</div>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
@@ -1825,6 +1962,7 @@ export function HubCustomizerCard() {
         }
       }}
     >
+      <MovieModeFullScreenHost />
       {langOffNotice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="max-w-sm rounded-lg border border-white/20 bg-neutral-900 p-4 space-y-3 shadow-xl">
@@ -2001,8 +2139,10 @@ export function HubCustomizerCard() {
               <div className="text-[24px] font-bold text-text-dim shrink-0">›</div>
             </button>
           ))}
+          <PaidServicesCard />
         </div>
       )}
+
 
       {/* TAB: CLEAR VOICE */}
       {tab === 'clearvoice' && <ClearVoiceFullScreen onOpenMdFiles={openSavedMdFiles} />}
@@ -2010,7 +2150,7 @@ export function HubCustomizerCard() {
       {/* TAB: WIDGETS (Top Pull-Down Widgets ONLY) */}
       {tab === 'widgets' && (
         <div className="space-y-4">
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-normal-subtitle">Top Pull-Down Widgets (▾)</div>
@@ -2038,7 +2178,7 @@ export function HubCustomizerCard() {
                   return (
                     <div
                       key={w.id}
-                      className="rounded border border-white/10 bg-black/20 px-2.5 py-2 space-y-2"
+                      className="rounded border border-black/15 bg-white px-2.5 py-2 space-y-2"
                     >
                       <div className="flex items-center justify-between">
                         <div className="pr-2">
@@ -2121,7 +2261,7 @@ export function HubCustomizerCard() {
             </Button>
           </div>
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
             <div className="text-normal-subtitle">Active Languages on Glasses</div>
             <div className="text-[11px] text-text-dim">
               Spanish is enabled by default. Toggle which languages appear in Language Co-Pilot:
@@ -2132,19 +2272,21 @@ export function HubCustomizerCard() {
                 return (
                   <div
                     key={lang.id}
-                    className="flex items-center justify-between rounded border border-white/10 bg-black/20 px-2.5 py-2"
+                    className="rounded border border-black/15 bg-white px-2.5 py-2 space-y-1.5"
                   >
-                    <span className="text-xs font-medium">
-                      {langOn ? '● ' : '○ '}
-                      {lang.name} ({lang.short})
-                    </span>
-                    <Button
-                      variant={langOn ? 'secondary' : 'ghost'}
-                      size="sm"
-                      onClick={() => handleToggleLanguage(lang.id)}
-                    >
-                      {langOn ? 'ON' : 'OFF'}
-                    </Button>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium">
+                        {langOn ? '● ' : '○ '}
+                        {lang.name} ({lang.short})
+                      </span>
+                      <Button
+                        variant={langOn ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={() => handleToggleLanguage(lang.id)}
+                      >
+                        {langOn ? 'ON' : 'OFF'}
+                      </Button>
+                    </div>
                   </div>
                 )
               })}
@@ -2229,7 +2371,7 @@ export function HubCustomizerCard() {
 
           <PortfolioManagerCard />
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-normal-subtitle">Crypto Watchlist</div>
@@ -2290,7 +2432,7 @@ export function HubCustomizerCard() {
             </div>
           </div>
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
             <div className="text-normal-subtitle">Add Additional Crypto</div>
             <p className="text-xs text-text-dim">
               Enter any ticker symbol (e.g. <span className="font-mono">HBAR</span>, <span className="font-mono">ADA</span>, <span className="font-mono">DOGE</span>, <span className="font-mono">LINK</span>, <span className="font-mono">AVAX</span>) to add it directly to your glasses watchlist.
@@ -2329,7 +2471,7 @@ export function HubCustomizerCard() {
         <div className="space-y-4">
           <DisplayBrightnessCard />
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-[15px] font-semibold">Home Screen Favorites</div>
@@ -2372,7 +2514,7 @@ export function HubCustomizerCard() {
                 </div>
                 <div className="text-[12px] text-text-dim">
                   Preview:{' '}
-                  <span className="font-mono text-white/90">
+                  <span className="font-mono font-semibold text-black">
                     {prefs.homeFavorites
                       .filter((f) => f !== 'none')
                       .map((f) => getHomeFavoriteShortLabel(f))
@@ -2383,7 +2525,7 @@ export function HubCustomizerCard() {
             )}
           </div>
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
             <div className="text-[15px] font-semibold">Header Display</div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
@@ -2417,7 +2559,7 @@ export function HubCustomizerCard() {
             )}
           </div>
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-3">
             <div className="text-normal-subtitle">Glasses &amp; Input Controls</div>
 
             <div className="space-y-1">
@@ -2451,6 +2593,22 @@ export function HubCustomizerCard() {
               </div>
             </div>
 
+            <div className="flex items-center justify-between gap-2 rounded border border-black/15 bg-black/5 p-2.5">
+              <div>
+                <div className="text-[12px] font-medium">R1 Ring Taps &amp; Swipes</div>
+                <div className="text-[11px] text-text-dim leading-snug">
+                  ON (default): use both R1 ring controls and voice commands. OFF: ignore all R1 ring input for pure hands-free voice control.
+                </div>
+              </div>
+              <Button
+                variant={prefs.ringTapsEnabled ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => updateHubPrefs({ ringTapsEnabled: !prefs.ringTapsEnabled })}
+              >
+                {prefs.ringTapsEnabled ? 'ON' : 'OFF'}
+              </Button>
+            </div>
+
             <div className="space-y-1">
               <label className="text-normal-detail text-text-dim">
                 1-Tap Shortcut (Optional — Off by default)
@@ -2480,7 +2638,7 @@ export function HubCustomizerCard() {
                       ? '● LISTENING'
                       : 'CONNECTING G2…'
             return (
-              <div id="om3ga-voice-commands-section" className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+              <div id="om3ga-voice-commands-section" className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="text-normal-subtitle">&quot;Hey Omega&quot; Hands-Free Voice</div>
@@ -2551,7 +2709,7 @@ export function HubCustomizerCard() {
             )
           })()}
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-normal-subtitle">Glasses Menu Order</div>
@@ -2641,7 +2799,7 @@ export function HubCustomizerCard() {
             const meta = ALL_HUB_MODULES.find((m) => m.id === 'terminals')!
             const isOn = !prefs.hiddenModules.includes('terminals')
             return (
-              <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+              <div className="rounded border border-black/15 bg-black/5 p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -2680,7 +2838,7 @@ export function HubCustomizerCard() {
             const meta = ALL_HUB_MODULES.find((m) => m.id === 'o3')!
             const isOn = !prefs.hiddenModules.includes('o3')
             return (
-              <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+              <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -2710,7 +2868,7 @@ export function HubCustomizerCard() {
           })()}
 
           {/* Connection Mode Overrides */}
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-3">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-normal-subtitle">Connection Mode Overrides</span>
               <Button
@@ -2774,7 +2932,7 @@ export function HubCustomizerCard() {
           </div>
 
           {/* Unified Master Setup README & AI Guide (single source of truth) */}
-          <div id="om3ga-master-readme" className="rounded border border-white/15 bg-black/20 p-3 space-y-3 scroll-mt-16">
+          <div id="om3ga-master-readme" className="rounded border border-black/15 bg-black/5 p-3 space-y-3 scroll-mt-16">
             <div className="space-y-0.5">
               <div className="text-normal-subtitle">Master Setup README &amp; AI Guide</div>
               <div className="text-xs text-text-dim">One complete file — hand it to any AI for 1-on-1 setup help</div>
@@ -2823,7 +2981,7 @@ export function HubCustomizerCard() {
       {/* TAB: ADVANCED APP CONFIGURATION (Messages, Call Alerts, Email, Calendar, Markdown Sync) */}
       {tab === 'adv-apps' && (
         <div className="space-y-4">
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2.5">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2.5">
             <div className="text-normal-subtitle">Heavy &amp; Bridge-Linked Integrations</div>
             <div className="text-xs text-text-dim leading-snug">
               Configure Mac SMS/Call relays, IMAP email accounts, and external calendar sync here. Toggle each integration ON when ready to show it on your glasses.
@@ -2836,7 +2994,7 @@ export function HubCustomizerCard() {
                 return (
                   <div
                     key={id}
-                    className="rounded border border-white/10 bg-black/20 px-2.5 py-2.5 space-y-1.5"
+                    className="rounded border border-black/15 bg-white px-2.5 py-2.5 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
@@ -2871,7 +3029,7 @@ export function HubCustomizerCard() {
             </div>
           </div>
 
-          <div className="rounded border border-white/15 bg-black/20 p-3 space-y-2">
+          <div className="rounded border border-black/15 bg-black/5 p-3 space-y-2">
             <div className="text-normal-subtitle">Calls &amp; Text Alerts Filter</div>
             <Select
               value={prefs.contactsOnlyAlerts ? 'contacts' : 'all'}

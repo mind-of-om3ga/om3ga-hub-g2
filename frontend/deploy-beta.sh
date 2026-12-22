@@ -142,4 +142,4 @@ bunx @evenrealities/evenhub-cli promote "$CHASER_VER" --to beta
 mkdir -p "$HOME/.cc-g2"
 echo "${TARGET_VER} ${CHASER_VER}" > "$HOME/.cc-g2/last-deployed-version"
 
-echo "=== DONE: v${TARGET_VER} is now flushed and ready to install on your iPhone! ==="
+echo "=== DONE: v${TARGET_VER} is now flushed and ready to install on your phone! ==="

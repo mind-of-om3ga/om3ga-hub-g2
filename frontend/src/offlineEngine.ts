@@ -579,7 +579,7 @@ export async function translateSpanishOffline(
   lang: 'es' | 'ru' | 'zh' = 'es',
 ): Promise<SpanishResult> {
   if (lang !== 'es') {
-    const label = lang === 'ru' ? 'Russian' : 'Mandarin'
+    const label = lang === 'ru' ? 'Russian' : lang === 'zh' ? 'Mandarin' : 'Spanish'
     return {
       lang,
       mode,
